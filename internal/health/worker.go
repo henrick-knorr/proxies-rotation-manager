@@ -1,0 +1,102 @@
+package health
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/storage"
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/upstream"
+)
+
+type Worker struct {
+	Groups interface {
+		ListGroups(ctx context.Context) ([]storage.Group,error)
+	}
+	Proxies interface {
+		ListGroupProxies(ctx context.Context,groupID string,window time.Duration)([]upstream.Proxy,error)
+	}
+	Prober interface {
+		ProbeEndpoint(ctx context.Context,proxy upstream.Proxy) upstream.ProbeResult
+		ProbeEgress(ctx context.Context,proxy upstream.Proxy,target string) upstream.ProbeResult
+	}
+	Monitor *Monitor
+	Persistence interface {
+		SaveHealthSnapshot(ctx context.Context,snapshot Snapshot) error
+	}
+	Target string
+	Concurrency int
+	ScanInterval time.Duration
+}
+
+func (w *Worker) Run(ctx context.Context) error {
+	if w==nil||w.Groups==nil||w.Proxies==nil||w.Prober==nil||w.Monitor==nil {
+		return errors.New("health worker dependencies are incomplete")
+	}
+	if w.Target=="" { return errors.New("explicit health egress target is required") }
+	interval:=w.ScanInterval
+	if interval<=0{interval=5*time.Second}
+	concurrency:=w.Concurrency
+	if concurrency<=0{concurrency=8}
+	ticker:=time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		if err:=w.scan(ctx,concurrency);err!=nil&&ctx.Err()==nil{return err}
+		select{
+		case <-ctx.Done():return nil
+		case <-ticker.C:
+		}
+	}
+}
+
+func (w *Worker) scan(ctx context.Context,concurrency int)error {
+	groups,err:=w.Groups.ListGroups(ctx)
+	if err!=nil{return err}
+	sem:=make(chan struct{},concurrency)
+	var wg sync.WaitGroup
+	for _,group:=range groups {
+		if !group.Enabled{continue}
+		if err:=w.Monitor.ConfigureGroup(group.ID,Config{
+			CheckInterval:group.HealthInterval,FailureThreshold:group.FailureThreshold,
+			RecoveryCooldown:group.RecoveryCooldown,RecoverySuccesses:group.RecoverySuccesses,
+		});err!=nil{return err}
+		proxies,err:=w.Proxies.ListGroupProxies(ctx,group.ID,group.LeastUsedWindow)
+		if err!=nil{return err}
+		for _,proxy:=range proxies {
+			if !proxy.Enabled{continue}
+			now:=time.Now()
+			if !w.Monitor.BeginProbe(group.ID,proxy.ID,now){continue}
+			sem<-struct{}{}
+			wg.Add(1)
+			go func(g storage.Group,p upstream.Proxy){
+				defer wg.Done()
+				defer func(){<-sem}()
+				probeCtx,cancel:=context.WithTimeout(ctx,g.HealthTimeout)
+				defer cancel()
+				endpoint:=w.Prober.ProbeEndpoint(probeCtx,p)
+				if !endpoint.Reachable {
+					snapshot:=w.Monitor.ReportFailure(g.ID,p.ID,"proxy_connect","upstream endpoint is unreachable",time.Now())
+					w.persist(probeCtx,snapshot)
+					return
+				}
+				egress:=w.Prober.ProbeEgress(probeCtx,p,w.Target)
+				if !egress.Egress {
+					category:=egress.FailureCategory
+					if category==""{category="egress_failed"}
+					snapshot:=w.Monitor.ReportFailure(g.ID,p.ID,category,"upstream protocol negotiation or egress check failed",time.Now())
+					w.persist(probeCtx,snapshot)
+					return
+				}
+				snapshot:=w.Monitor.ReportSuccess(g.ID,p.ID,time.Now())
+				w.persist(probeCtx,snapshot)
+			}(group,proxy)
+		}
+	}
+	wg.Wait()
+	return ctx.Err()
+}
+
+func (w *Worker) persist(ctx context.Context,snapshot Snapshot) {
+	if w.Persistence!=nil{_ = w.Persistence.SaveHealthSnapshot(ctx,snapshot)}
+}
