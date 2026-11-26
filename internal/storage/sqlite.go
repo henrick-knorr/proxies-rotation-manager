@@ -14,7 +14,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 1
+const schemaVersion = 2
 
 type Store struct {
 	db *sql.DB
@@ -83,17 +83,33 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if current > schemaVersion { return fmt.Errorf("database schema version %d is newer than this binary supports (%d)", current, schemaVersion) }
 	if current == schemaVersion { return tx.Commit() }
 
-	for _, statement := range strings.Split(schemaV1, ";") {
-		statement = strings.TrimSpace(statement)
-		if statement == "" { continue }
-		if _, err := tx.ExecContext(ctx, statement); err != nil {
-			return fmt.Errorf("apply schema migration v1: %w", err)
+	if current < 1 {
+		for _, statement := range strings.Split(schemaV1, ";") {
+			statement = strings.TrimSpace(statement)
+			if statement == "" { continue }
+			if _, err := tx.ExecContext(ctx, statement); err != nil {
+				return fmt.Errorf("apply schema migration v1: %w", err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version, applied_at) VALUES(1, ?)", time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+			return fmt.Errorf("record schema migration v1: %w", err)
+		}
+		current = 1
+	}
+	if current < 2 {
+		for _, statement := range []string{
+			"ALTER TABLE proxy_selection_events ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0",
+			"ALTER TABLE proxy_selection_events ADD COLUMN attempt_number INTEGER NOT NULL DEFAULT 1",
+		} {
+			if _, err := tx.ExecContext(ctx, statement); err != nil {
+				return fmt.Errorf("apply schema migration v2 (%s): %w", statement, err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version, applied_at) VALUES(2, ?)", time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+			return fmt.Errorf("record schema migration v2: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version, applied_at) VALUES(?, ?)", schemaVersion, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
-		return fmt.Errorf("record schema migration: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 1"); err != nil {
+	if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 2"); err != nil {
 		return fmt.Errorf("set SQLite user version: %w", err)
 	}
 	if err := tx.Commit(); err != nil { return fmt.Errorf("commit schema migration: %w", err) }
