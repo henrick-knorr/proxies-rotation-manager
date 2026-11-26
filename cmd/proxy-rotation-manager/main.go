@@ -144,6 +144,7 @@ func run() error {
 		for {
 			pruneCtx,cancel:=context.WithTimeout(ctx,5*time.Second)
 			if _,err:=store.PruneSelectionEvents(pruneCtx,envDuration("SELECTION_EVENT_RETENTION",30*24*time.Hour));err!=nil&&ctx.Err()==nil{slog.Warn("selection event retention cleanup failed","error",err)}
+			if _,err:=store.PruneAuditEvents(pruneCtx,envDuration("AUDIT_EVENT_RETENTION",90*24*time.Hour));err!=nil&&ctx.Err()==nil{slog.Warn("audit event retention cleanup failed","error",err)}
 			cancel()
 			select {
 			case <-ctx.Done():return
