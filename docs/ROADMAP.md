@@ -73,9 +73,20 @@ Exit criteria: all core management operations are available in the UI and reflec
 
 Exit criteria: reproducible Docker deployment with all core acceptance tests passing.
 
+## Phase 6 — Optional subscription and integration extensions
+
+- Add subscription source CRUD, secure fetch, format detection, parser adapters, and preview.
+- Reconcile subscription nodes into the existing group-scoped proxy registry without bypassing health or rotation.
+- Add safe refresh scheduling, backoff, last-known-good preservation, SSRF protections, and secret redaction.
+- Add optional group-scoped export tokens and compatible subscription rendering.
+- Add OmniRoute compatibility guide, stable SOCKS5 setup examples, rotating-egress version notes, and real connection-reuse/exit-IP integration tests.
+- Keep all extension features optional; core gateway operation must not require OmniRoute or a subscription provider.
+
+Exit criteria: imported subscription nodes behave exactly like manually managed proxies, exports remain group-scoped, and OmniRoute can use one stable endpoint without learning individual upstreams.
+
 ## Non-goals for initial release
 
-- Managing or purchasing upstream proxy subscriptions.
+- Managing or purchasing upstream proxy subscriptions; importing externally supplied feeds is an optional Phase 6 extension.
 - Rotating inside an already-established TCP tunnel.
 - Browser extensions or per-application integrations.
 - Distributed multi-node control plane.
