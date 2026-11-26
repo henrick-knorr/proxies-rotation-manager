@@ -218,6 +218,62 @@ func (s *Store) CreateProxy(ctx context.Context,p ProxyRecord)(string,error) {
 	return id,nil
 }
 
+
+// CreateProxies inserts a batch in one transaction. Any invalid record or duplicate
+// aborts the entire batch, so callers never observe a partially imported pool.
+func (s *Store) CreateProxies(ctx context.Context, records []ProxyRecord) ([]string, error) {
+	if len(records) == 0 || len(records) > 500 {
+		return nil, errors.New("proxy batch must contain between 1 and 500 records")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil { return nil, err }
+	defer tx.Rollback()
+
+	groupID := records[0].GroupID
+	if groupID == "" { return nil, errors.New("group ID is required") }
+	var groupEnabled int
+	if err := tx.QueryRowContext(ctx, "SELECT enabled FROM groups WHERE id=?", groupID).Scan(&groupEnabled); err != nil { return nil, err }
+	if groupEnabled != 1 { return nil, errors.New("cannot add upstream to a disabled group") }
+
+	ids := make([]string, 0, len(records))
+	seen := make(map[string]bool, len(records))
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	for _, p := range records {
+		if p.GroupID != groupID { return nil, errors.New("all imported proxies must belong to the same group") }
+		if p.GroupID == "" || p.Host == "" || p.Port == 0 { return nil, errors.New("group, host, and valid port are required") }
+		if strings.ContainsAny(p.Host, "\x00\r\n\t /") { return nil, errors.New("proxy host contains invalid characters") }
+		p.Protocol = strings.ToLower(p.Protocol)
+		if p.Protocol != "socks5" && p.Protocol != "http" && p.Protocol != "https" { return nil, upstream.ErrUnsupportedScheme }
+		if p.Weight < 0 || p.Weight > 1000000 || p.MaxConnections < 0 || p.MaxConnections > 1000000 { return nil, errors.New("proxy limits are outside allowed range") }
+		key := p.Protocol + "|" + strings.ToLower(p.Host) + "|" + fmt.Sprint(p.Port) + "|" + p.Username
+		if seen[key] { return nil, errors.New("duplicate proxy in import batch") }
+		seen[key] = true
+		var existing int
+		err := tx.QueryRowContext(ctx, "SELECT 1 FROM upstream_proxies WHERE group_id=? AND protocol=? AND lower(host)=lower(?) AND port=? AND auth_username=?", groupID, p.Protocol, p.Host, int(p.Port), p.Username).Scan(&existing)
+		if err == nil { return nil, errors.New("proxy already exists in group") }
+		if !errors.Is(err, sql.ErrNoRows) { return nil, err }
+
+		var encrypted []byte
+		if p.Password != "" {
+			if s.secretBox == nil { return nil, errors.New("secret encryption is not configured") }
+			encrypted, err = s.secretBox.Encrypt([]byte(p.Password))
+			if err != nil { return nil, err }
+		}
+		if p.TagsJSON == "" { p.TagsJSON = "[]" }
+		var tags []string
+		if err := json.Unmarshal([]byte(p.TagsJSON), &tags); err != nil { return nil, errors.New("proxy tags must be a JSON string array") }
+		id, err := newID()
+		if err != nil { return nil, err }
+		_, err = tx.ExecContext(ctx, "INSERT INTO upstream_proxies(id,group_id,protocol,host,port,auth_username,auth_password_ciphertext,enabled,weight,max_connections,tags_json,provider,region,notes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+			id, groupID, p.Protocol, p.Host, int(p.Port), p.Username, encrypted, boolInt(p.Enabled), p.Weight, p.MaxConnections, p.TagsJSON, p.Provider, p.Region, p.Notes, now, now)
+		if err != nil { return nil, fmt.Errorf("insert imported proxy: %w", err) }
+		if _, err = tx.ExecContext(ctx, "INSERT INTO proxy_health(proxy_id,state) VALUES(?, 'unknown')", id); err != nil { return nil, err }
+		ids = append(ids, id)
+	}
+	if err := tx.Commit(); err != nil { return nil, err }
+	return ids, nil
+}
+
 // ListGroupProxies implements rotation.CandidateSource and rechecks group ownership.
 func (s *Store) ListGroupProxies(ctx context.Context,groupID string,window time.Duration)([]upstream.Proxy,error) {
 	if groupID==""{return nil,errors.New("group ID is required")}
