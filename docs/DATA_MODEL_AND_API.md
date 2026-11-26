@@ -12,6 +12,15 @@ This document defines first-release logical entities and API boundaries. SQL det
 - **Audit event:** actor, action, target type/ID, timestamp, and redacted before/after summaries.
 - **Application settings:** non-secret settings in SQLite; encryption keys and bootstrap secrets supplied externally.
 
+## Optional extension entities
+
+The subscription extension adds these entities without changing the core proxy ownership model:
+- **Subscription source:** ID, display name, encrypted source URL, target group ID, format/parser, enabled state, refresh interval, last attempt/success, next refresh, failure/backoff state, reconciliation policy, and timestamps.
+- **Subscription node identity:** source ID, stable source-node key, upstream proxy ID, last-seen time, and source metadata needed for safe reconciliation. Imported upstream records remain ordinary group-owned proxies.
+- **Subscription export token:** hashed high-entropy token, group ID, label, enabled/expiry state, created/last-used/revoked timestamps, and rate-limit metadata. Raw tokens are shown only once.
+
+Potential extension endpoints (not part of the core API milestone): GET/POST/PATCH/DELETE /api/v1/subscriptions; POST /api/v1/subscriptions/{id}/preview; POST /api/v1/subscriptions/{id}/refresh; GET /api/v1/subscriptions/{id}/status; POST /api/v1/groups/{groupID}/subscription-tokens; DELETE /api/v1/subscription-tokens/{tokenID}. Public feed routes use opaque tokens, are group-scoped, rate-limited, and must never expose admin credentials.
+
 ## Required invariants
 1. Every inbound credential maps to exactly one group.
 2. Disabled credentials and disabled groups cannot authenticate.
