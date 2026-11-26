@@ -1,0 +1,221 @@
+package upstream
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var (
+	ErrNoCandidate = errors.New("no upstream proxy candidate available")
+	ErrUnsupportedScheme = errors.New("unsupported upstream proxy scheme")
+	ErrProxyAuth = errors.New("upstream proxy authentication failed")
+	ErrProxyRejected = errors.New("upstream proxy rejected CONNECT")
+)
+
+type Proxy struct {
+	ID string
+	Protocol string
+	Host string
+	Port uint16
+	Username string
+	Password string
+}
+
+// Selector must return only a candidate owned by groupID.
+type Selector interface {
+	Select(ctx context.Context, groupID string) (Proxy, error)
+}
+
+type Dialer struct {
+	Selector Selector
+	ConnectTimeout time.Duration
+	TLSConfig *tls.Config
+}
+
+// DialContext selects one upstream from the authenticated group and creates a
+// target tunnel. Retry/failover is deliberately owned by the rotation layer.
+func (d *Dialer) DialContext(ctx context.Context, groupID, network, address string) (net.Conn, error) {
+	if d == nil || d.Selector == nil { return nil, ErrNoCandidate }
+	if network != "tcp" && network != "tcp4" && network != "tcp6" {
+		return nil, fmt.Errorf("unsupported network %q", network)
+	}
+	p, err := d.Selector.Select(ctx, groupID)
+	if err != nil { return nil, err }
+	if p.ID == "" || p.Host == "" || p.Port == 0 { return nil, errors.New("selected upstream has incomplete address") }
+	switch strings.ToLower(p.Protocol) {
+	case "socks5":
+		return d.dialSOCKS5(ctx, p, address)
+	case "http":
+		return d.dialHTTP(ctx, p, address, false)
+	case "https":
+		return d.dialHTTP(ctx, p, address, true)
+	default:
+		return nil, fmt.Errorf("%w: %s", ErrUnsupportedScheme, p.Protocol)
+	}
+}
+
+func (d *Dialer) connectProxy(ctx context.Context, p Proxy) (net.Conn, error) {
+	timeout := d.ConnectTimeout
+	if timeout <= 0 { timeout = 10 * time.Second }
+	return (&net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}).DialContext(
+		ctx, "tcp", net.JoinHostPort(p.Host, strconv.Itoa(int(p.Port))),
+	)
+}
+
+func (d *Dialer) deadline(ctx context.Context, conn net.Conn) {
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	} else {
+		timeout := d.ConnectTimeout
+		if timeout <= 0 { timeout = 10 * time.Second }
+		_ = conn.SetDeadline(time.Now().Add(timeout))
+	}
+}
+
+func (d *Dialer) dialSOCKS5(ctx context.Context, p Proxy, target string) (net.Conn, error) {
+	conn, err := d.connectProxy(ctx, p)
+	if err != nil { return nil, fmt.Errorf("connect to SOCKS5 upstream: %w", err) }
+	ok := false
+	defer func() { if !ok { _ = conn.Close() } }()
+	d.deadline(ctx, conn)
+	defer conn.SetDeadline(time.Time{})
+
+	method := byte(0)
+	if p.Username != "" || p.Password != "" { method = 2 }
+	if _, err = conn.Write([]byte{5, 1, method}); err != nil { return nil, err }
+	var methodReply [2]byte
+	if _, err = io.ReadFull(conn, methodReply[:]); err != nil { return nil, err }
+	if methodReply[0] != 5 || methodReply[1] == 255 { return nil, errors.New("SOCKS5 upstream rejected authentication methods") }
+	if methodReply[1] == 2 {
+		if p.Username == "" || len(p.Username) > 255 || len(p.Password) > 255 { return nil, errors.New("SOCKS5 upstream credentials are missing or too long") }
+		auth := []byte{1, byte(len(p.Username))}
+		auth = append(auth, p.Username...)
+		auth = append(auth, byte(len(p.Password)))
+		auth = append(auth, p.Password...)
+		if _, err = conn.Write(auth); err != nil { return nil, err }
+		var authReply [2]byte
+		if _, err = io.ReadFull(conn, authReply[:]); err != nil { return nil, err }
+		if authReply[0] != 1 || authReply[1] != 0 { return nil, ErrProxyAuth }
+	} else if methodReply[1] != 0 {
+		return nil, fmt.Errorf("unsupported SOCKS5 auth method %d", methodReply[1])
+	}
+
+	host, portText, err := net.SplitHostPort(target)
+	if err != nil { return nil, fmt.Errorf("invalid target address: %w", err) }
+	port, err := strconv.Atoi(portText)
+	if err != nil || port < 1 || port > 65535 { return nil, errors.New("invalid target port") }
+	request, err := socks5Request(host, uint16(port))
+	if err != nil { return nil, err }
+	if _, err = conn.Write(request); err != nil { return nil, err }
+	var reply [4]byte
+	if _, err = io.ReadFull(conn, reply[:]); err != nil { return nil, err }
+	if reply[0] != 5 { return nil, errors.New("invalid SOCKS5 upstream response") }
+	if reply[1] != 0 { return nil, fmt.Errorf("SOCKS5 upstream CONNECT failed with code %d", reply[1]) }
+	if err = discardBoundAddress(conn, reply[3]); err != nil { return nil, err }
+	ok = true
+	return conn, nil
+}
+
+func socks5Request(host string, port uint16) ([]byte, error) {
+	var b []byte
+	if ip := net.ParseIP(host); ip != nil {
+		if ip4 := ip.To4(); ip4 != nil {
+			b = append([]byte{5, 1, 0, 1}, ip4...)
+		} else {
+			b = append([]byte{5, 1, 0, 4}, ip.To16()...)
+		}
+	} else {
+		if len(host) == 0 || len(host) > 255 { return nil, errors.New("invalid SOCKS5 target domain") }
+		b = append([]byte{5, 1, 0, 3, byte(len(host))}, host...)
+	}
+	return binary.BigEndian.AppendUint16(b, port), nil
+}
+
+func discardBoundAddress(r io.Reader, atyp byte) error {
+	n := 0
+	switch atyp {
+	case 1: n = net.IPv4len
+	case 4: n = net.IPv6len
+	case 3:
+		var size [1]byte
+		if _, err := io.ReadFull(r, size[:]); err != nil { return err }
+		n = int(size[0])
+	default: return fmt.Errorf("unknown SOCKS5 address type %d", atyp)
+	}
+	_, err := io.CopyN(io.Discard, r, int64(n+2))
+	return err
+}
+
+func (d *Dialer) dialHTTP(ctx context.Context, p Proxy, target string, secure bool) (net.Conn, error) {
+	conn, err := d.connectProxy(ctx, p)
+	if err != nil { return nil, fmt.Errorf("connect to HTTP upstream: %w", err) }
+	ok := false
+	defer func() { if !ok { _ = conn.Close() } }()
+	d.deadline(ctx, conn)
+	defer func() { if conn != nil { _ = conn.SetDeadline(time.Time{}) } }()
+	if secure {
+		cfg := &tls.Config{MinVersion: tls.VersionTLS12}
+		if d.TLSConfig != nil { cfg = d.TLSConfig.Clone() }
+		if cfg.ServerName == "" { cfg.ServerName = p.Host }
+		tlsConn := tls.Client(conn, cfg)
+		if err := tlsConn.HandshakeContext(ctx); err != nil { return nil, fmt.Errorf("HTTPS proxy TLS handshake: %w", err) }
+		conn = tlsConn
+	}
+	var request strings.Builder
+	fmt.Fprintf(&request, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n", target, target)
+	if p.Username != "" || p.Password != "" {
+		encoded := base64.StdEncoding.EncodeToString([]byte(p.Username + ":" + p.Password))
+		fmt.Fprintf(&request, "Proxy-Authorization: Basic %s\r\n", encoded)
+	}
+	request.WriteString("Proxy-Connection: Keep-Alive\r\n\r\n")
+	if _, err := io.WriteString(conn, request.String()); err != nil { return nil, err }
+	reader := bufio.NewReader(conn)
+	response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodConnect})
+	if err != nil { return nil, fmt.Errorf("read HTTP CONNECT response: %w", err) }
+	if response.StatusCode == http.StatusProxyAuthRequired { return nil, ErrProxyAuth }
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return nil, fmt.Errorf("%w: status %d", ErrProxyRejected, response.StatusCode)
+	}
+	ok = true
+	return &bufferedConn{Conn: conn, reader: reader}, nil
+}
+
+type bufferedConn struct {
+	net.Conn
+	reader *bufio.Reader
+}
+
+func (c *bufferedConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
+
+// ParseProxyURL accepts only protocols with a native dialer implementation.
+func ParseProxyURL(raw string) (Proxy, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil { return Proxy{}, err }
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "socks5" && scheme != "http" && scheme != "https" {
+		return Proxy{}, fmt.Errorf("%w: %s", ErrUnsupportedScheme, scheme)
+	}
+	host := u.Hostname()
+	if host == "" { return Proxy{}, errors.New("proxy host is required") }
+	portText := u.Port()
+	if portText == "" {
+		if scheme == "http" { portText = "80" } else if scheme == "https" { portText = "443" } else { return Proxy{}, errors.New("SOCKS5 port is required") }
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil || port < 1 || port > 65535 { return Proxy{}, errors.New("invalid proxy port") }
+	p := Proxy{Protocol: scheme, Host: host, Port: uint16(port)}
+	if u.User != nil { p.Username = u.User.Username(); p.Password, _ = u.User.Password() }
+	return p, nil
+}
