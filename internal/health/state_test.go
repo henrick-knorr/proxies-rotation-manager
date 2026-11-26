@@ -42,3 +42,17 @@ func TestRecoveryProbeCannotReleaseBeforeCooldown(t *testing.T) {
 	r:=m.ReportSuccess("g","p",now.Add(10*time.Second))
 	if r.State!=Quarantined { t.Fatalf("cooldown bypassed: %s",r.State) }
 }
+
+func TestBeginProbePreventsOverlapAndRateLimitsRecovery(t *testing.T) {
+	m := NewMonitor()
+	_ = m.ConfigureGroup("g",Config{CheckInterval:time.Minute,FailureThreshold:1,RecoveryCooldown:time.Minute,RecoverySuccesses:2})
+	now:=time.Now()
+	if !m.BeginProbe("g","p",now) { t.Fatal("first probe should start") }
+	if m.BeginProbe("g","p",now) { t.Fatal("overlapping probe should be blocked") }
+	m.ReportFailure("g","p","timeout","",now)
+	if m.BeginProbe("g","p",now.Add(30*time.Second)) { t.Fatal("probe should wait for quarantine cooldown") }
+	if !m.BeginProbe("g","p",now.Add(61*time.Second)) { t.Fatal("recovery probe should start after cooldown") }
+	m.ReportSuccess("g","p",now.Add(61*time.Second))
+	if m.BeginProbe("g","p",now.Add(62*time.Second)) { t.Fatal("recovery probes should respect the configured interval") }
+	if !m.BeginProbe("g","p",now.Add(122*time.Second)) { t.Fatal("second recovery probe should start after interval") }
+}
