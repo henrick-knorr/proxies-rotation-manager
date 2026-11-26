@@ -295,3 +295,35 @@ func TestProxyPatchRejectsEmptyAndInvalidUpdates(t *testing.T) {
 		if rec.Code != http.StatusBadRequest { t.Fatalf("body=%s status=%d want=%d", body, rec.Code, http.StatusBadRequest) }
 	}
 }
+
+
+func TestGroupUsageReportsPerProxyOutcomesAndBoundsHistory(t *testing.T) {
+	server, token := testServer(t)
+	group, err := server.store.CreateGroup(context.Background(), "usage-report", "")
+	if err != nil { t.Fatal(err) }
+	first, err := storage.ParseProxyRecord("socks5://usage-one:secret-one@127.0.0.31:1080", group.ID)
+	if err != nil { t.Fatal(err) }
+	firstID, err := server.store.CreateProxy(context.Background(), first)
+	if err != nil { t.Fatal(err) }
+	second, err := storage.ParseProxyRecord("http://usage-two:secret-two@127.0.0.32:8080", group.ID)
+	if err != nil { t.Fatal(err) }
+	secondID, err := server.store.CreateProxy(context.Background(), second)
+	if err != nil { t.Fatal(err) }
+	for _, event := range []struct{ id, result, category string }{
+		{firstID, "connected", ""}, {firstID, "failed", "upstream_connect"},
+		{secondID, "connected", ""},
+	} {
+		if err := server.store.RecordSelection(context.Background(), group.ID, event.id, event.result, event.category); err != nil { t.Fatal(err) }
+	}
+	rec := apiRequest(server, token, "GET", "/api/v1/groups/"+group.ID+"/usage?hours=24", "")
+	if rec.Code != http.StatusOK { t.Fatalf("usage status=%d body=%s", rec.Code, rec.Body.String()) }
+	body := rec.Body.String()
+	for _, expected := range []string{firstID, secondID, "upstream_connect", "\"attempts\":2", "\"connected\":1", "\"failed\":1"} {
+		if !strings.Contains(body, expected) { t.Fatalf("usage response missing %q: %s", expected, body) }
+	}
+	for _, secret := range []string{"secret-one", "secret-two", "usage-one", "usage-two"} {
+		if strings.Contains(body, secret) { t.Fatalf("usage response leaked secret/username %q", secret) }
+	}
+	bad := apiRequest(server, token, "GET", "/api/v1/groups/"+group.ID+"/usage?hours=721", "")
+	if bad.Code != http.StatusBadRequest { t.Fatalf("invalid window status=%d want=%d", bad.Code, http.StatusBadRequest) }
+}
