@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/health"
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/security"
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/upstream"
 )
@@ -323,4 +324,28 @@ func (s *Store) DeleteProxy(ctx context.Context,id string)error {
 	if err!=nil{return err}
 	n,_:=result.RowsAffected();if n==0{return sql.ErrNoRows}
 	return nil
+}
+
+
+func (s *Store) SaveHealthSnapshot(ctx context.Context,snapshot health.Snapshot)error {
+	if snapshot.GroupID==""||snapshot.ProxyID==""{return errors.New("health snapshot requires group and proxy IDs")}
+	var lastCheck,lastSuccess,cooldown any
+	if !snapshot.LastCheck.IsZero(){lastCheck=snapshot.LastCheck.UTC().Format(time.RFC3339Nano)}
+	if !snapshot.LastSuccess.IsZero(){lastSuccess=snapshot.LastSuccess.UTC().Format(time.RFC3339Nano)}
+	if !snapshot.CooldownUntil.IsZero(){cooldown=snapshot.CooldownUntil.UTC().Format(time.RFC3339Nano)}
+	_,err:=s.db.ExecContext(ctx,"INSERT INTO proxy_health(proxy_id,state,consecutive_failures,consecutive_successes,last_check_at,last_success_at,cooldown_until,failure_category,diagnostic) SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM upstream_proxies WHERE id=? AND group_id=?) ON CONFLICT(proxy_id) DO UPDATE SET state=excluded.state,consecutive_failures=excluded.consecutive_failures,consecutive_successes=excluded.consecutive_successes,last_check_at=excluded.last_check_at,last_success_at=excluded.last_success_at,cooldown_until=excluded.cooldown_until,failure_category=excluded.failure_category,diagnostic=excluded.diagnostic",
+		snapshot.ProxyID,string(snapshot.State),snapshot.ConsecutiveFailures,snapshot.ConsecutiveSuccesses,lastCheck,lastSuccess,cooldown,snapshot.FailureCategory,snapshot.Diagnostic,snapshot.ProxyID,snapshot.GroupID)
+	return err
+}
+
+func (s *Store) UpstreamAttemptFailed(ctx context.Context,groupID,proxyID string,attemptErr error) {
+	category:="upstream_connect"
+	if attemptErr!=nil {
+		if errors.Is(attemptErr,upstream.ErrProxyAuth){category="upstream_authentication"}
+	}
+	_ = s.RecordSelection(ctx,groupID,proxyID,"failed",category)
+}
+
+func (s *Store) UpstreamAttemptSucceeded(ctx context.Context,groupID,proxyID string) {
+	_ = s.RecordSelection(ctx,groupID,proxyID,"connected","")
 }
