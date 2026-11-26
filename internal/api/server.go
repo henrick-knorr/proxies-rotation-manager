@@ -18,6 +18,7 @@ import (
 type Server struct {
 	store *storage.Store
 	adminToken string
+	policyUpdated func(context.Context,string) error
 }
 
 func NewServer(store *storage.Store,adminToken string)(*Server,error) {
@@ -25,6 +26,8 @@ func NewServer(store *storage.Store,adminToken string)(*Server,error) {
 	if len(adminToken)<32{return nil,errors.New("admin API token must contain at least 32 characters")}
 	return &Server{store:store,adminToken:adminToken},nil
 }
+
+func (s *Server) SetPolicyUpdatedHook(hook func(context.Context,string)error) { s.policyUpdated=hook }
 
 func (s *Server) Handler()http.Handler {
 	mux:=http.NewServeMux()
@@ -184,6 +187,9 @@ func (s *Server) updatePolicy(w http.ResponseWriter,r *http.Request) {
 		RecoverySuccesses:request.RecoverySuccesses,
 	}
 	if err:=s.store.UpdateGroupPolicy(r.Context(),r.PathValue("id"),policy);err!=nil{writeError(w,http.StatusBadRequest,"invalid policy or group");return}
+	if s.policyUpdated!=nil {
+		if err:=s.policyUpdated(r.Context(),r.PathValue("id"));err!=nil{writeError(w,http.StatusInternalServerError,"policy saved but runtime update failed");return}
+	}
 	writeJSON(w,http.StatusOK,map[string]string{"status":"updated"})
 }
 
