@@ -690,8 +690,10 @@ func (s *Server) groupUsage(w http.ResponseWriter, r *http.Request) {
 		var total int64
 		for _, value := range samples { total += value }
 		item.AverageLatencyMS = float64(total) / float64(len(samples))
-		item.P50LatencyMS = samples[(len(samples)-1)*50/100]
-		item.P95LatencyMS = samples[(len(samples)-1)*95/100]
+		p50Index := (len(samples)*50+99)/100 - 1
+		p95Index := (len(samples)*95+99)/100 - 1
+		item.P50LatencyMS = samples[p50Index]
+		item.P95LatencyMS = samples[p95Index]
 	}
 
 	eventRows, err := s.store.DB().QueryContext(r.Context(), `
