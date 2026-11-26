@@ -93,7 +93,7 @@ socks5://omniroute-client:INBOUND_PASSWORD@gateway.example.net:1080
 For clients that support remote DNS through SOCKS5, enable it. For curl, use:
 
 ```sh
-curl --socks5-hostname omniroute-client:INBOUND_PASSWORD@127.0.0.1:1080 https://api.ipify.org
+curl --proxy socks5h://omniroute-client:INBOUND_PASSWORD@127.0.0.1:1080 https://api.ipify.org
 ```
 
 The inbound username/password selects the group. It is not the same as the upstream proxy credentials.
