@@ -76,6 +76,7 @@ func (s *Server) Handler()http.Handler {
 	mux.Handle("DELETE /api/v1/credentials/{id}",s.protect(http.HandlerFunc(s.deleteCredential)))
 	mux.Handle("GET /api/v1/groups/{id}/proxies",s.protect(http.HandlerFunc(s.listProxies)))
 	mux.Handle("POST /api/v1/groups/{id}/proxies",s.protect(http.HandlerFunc(s.createProxy)))
+	mux.Handle("POST /api/v1/groups/{id}/proxies/import",s.protect(http.HandlerFunc(s.commitProxyImport)))
 	mux.Handle("POST /api/v1/groups/{id}/proxies/import/preview",s.protect(http.HandlerFunc(s.previewProxyImport)))
 	mux.Handle("PATCH /api/v1/proxies/{id}",s.protect(http.HandlerFunc(s.updateProxy)))
 	mux.Handle("DELETE /api/v1/proxies/{id}",s.protect(http.HandlerFunc(s.deleteProxy)))
