@@ -66,6 +66,8 @@ All management requests require `Authorization: Bearer $ADMIN_API_TOKEN`.
 6. Preview a batch with `POST /api/v1/groups/{id}/proxies/import/preview`. Confirm invalid rows and duplicates are reported without returning usernames' passwords or proxy passwords.
 7. Copy the returned `preview_token`; commit it using `POST /api/v1/groups/{id}/proxies/import` with body `{"preview_token":"..."}`. Confirm the token cannot be reused and a token from another group is rejected.
 8. Update a group policy with `PUT /api/v1/groups/{id}/policy`; read it back and confirm the runtime hook applies it.
+9. Test a proxy with `POST /api/v1/proxies/{proxyID}/test`. This performs a real upstream protocol handshake and CONNECT to the configured `HEALTH_PROBE_TARGET`; verify success/failure and latency are returned without credentials.
+10. Verify group isolation by creating a second group and credential. A credential from group A must never select group B's upstream.
 9. Verify group isolation by creating a second group and credential. A credential from group A must never select group B's upstream.
 
 The import preview token is group-bound, one-time, expires after 10 minutes, and is held in memory. A process restart invalidates outstanding preview tokens. The commit transaction rechecks duplicates to prevent stale-preview races and rejects the complete batch rather than partially inserting it.
@@ -88,6 +90,8 @@ Test each supported upstream protocol independently:
 Also test bad inbound credentials, disabled credentials, disabled groups, empty groups, unhealthy/quarantined proxies, upstream authentication failures, connection caps, idle timeout, client disconnect, and SIGTERM shutdown.
 
 ## Regression areas added in this checkpoint
+
+- Operator connectivity test: proxy secret is loaded only for the internal dialer; the API response is secret-safe and uses the group health timeout.
 
 - Atomic proxy batch persistence: any duplicate or invalid record aborts the transaction.
 - Preview-token binding: only the reviewed server-side batch can be committed; tokens are one-time and group-bound.
