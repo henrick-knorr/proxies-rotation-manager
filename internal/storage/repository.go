@@ -46,6 +46,33 @@ type Credential struct {
 	GroupEnabled bool
 }
 
+type GroupPolicy struct {
+	RotationStrategy string
+	StickyTTL time.Duration
+	LeastUsedWindow time.Duration
+	MaxConnections int
+	ConnectTimeout time.Duration
+	MaxAttempts int
+	HealthInterval time.Duration
+	HealthTimeout time.Duration
+	FailureThreshold int
+	RecoveryCooldown time.Duration
+	RecoverySuccesses int
+}
+
+type ProxySummary struct {
+	ID string
+	GroupID string
+	Protocol string
+	Host string
+	Port uint16
+	Username string
+	Enabled bool
+	Weight int
+	HealthState string
+	ActiveConnections int
+}
+
 type ProxyRecord struct {
 	ID string
 	GroupID string
@@ -216,4 +243,84 @@ func boolInt(value bool)int{if value{return 1};return 0}
 func ParseProxyRecord(raw,groupID string)(ProxyRecord,error){
 	p,err:=upstream.ParseProxyURL(raw);if err!=nil{return ProxyRecord{},err}
 	return ProxyRecord{GroupID:groupID,Protocol:p.Protocol,Host:p.Host,Port:p.Port,Username:p.Username,Password:p.Password,Enabled:true,Weight:1},nil
+}
+
+
+func (s *Store) ListGroups(ctx context.Context)([]Group,error) {
+	rows,err:=s.db.QueryContext(ctx,"SELECT id FROM groups ORDER BY name")
+	if err!=nil{return nil,err}
+	defer rows.Close()
+	out:=make([]Group,0)
+	for rows.Next(){
+		var id string
+		if err:=rows.Scan(&id);err!=nil{return nil,err}
+		g,err:=s.GetGroup(ctx,id);if err!=nil{return nil,err}
+		out=append(out,g)
+	}
+	return out,rows.Err()
+}
+
+func (s *Store) UpdateGroupPolicy(ctx context.Context,id string,p GroupPolicy)error {
+	switch p.RotationStrategy {
+	case "round_robin","random","weighted","least_connections","least_used","sticky":
+	default:return errors.New("unsupported rotation strategy")
+	}
+	if p.StickyTTL<time.Second||p.StickyTTL>24*time.Hour{return errors.New("sticky TTL must be between 1 second and 24 hours")}
+	if p.LeastUsedWindow<time.Minute||p.LeastUsedWindow>7*24*time.Hour{return errors.New("least-used window must be between 1 minute and 7 days")}
+	if p.MaxConnections<0||p.MaxConnections>1000000{return errors.New("invalid group connection limit")}
+	if p.ConnectTimeout<time.Second||p.ConnectTimeout>2*time.Minute{return errors.New("connect timeout must be between 1 second and 2 minutes")}
+	if p.MaxAttempts<1||p.MaxAttempts>10{return errors.New("upstream attempts must be between 1 and 10")}
+	if p.HealthInterval<5*time.Second||p.HealthInterval>24*time.Hour{return errors.New("health interval must be between 5 seconds and 24 hours")}
+	if p.HealthTimeout<time.Second||p.HealthTimeout>time.Minute{return errors.New("health timeout must be between 1 second and 1 minute")}
+	if p.FailureThreshold<1||p.FailureThreshold>20{return errors.New("failure threshold must be between 1 and 20")}
+	if p.RecoveryCooldown<5*time.Second||p.RecoveryCooldown>24*time.Hour{return errors.New("recovery cooldown must be between 5 seconds and 24 hours")}
+	if p.RecoverySuccesses<1||p.RecoverySuccesses>10{return errors.New("recovery successes must be between 1 and 10")}
+	result,err:=s.db.ExecContext(ctx,"UPDATE groups SET rotation_strategy=?,sticky_ttl_seconds=?,least_used_window_seconds=?,max_connections=?,connect_timeout_seconds=?,max_attempts=?,health_interval_seconds=?,health_timeout_seconds=?,failure_threshold=?,recovery_cooldown_seconds=?,recovery_successes=?,updated_at=? WHERE id=?",
+		p.RotationStrategy,int(p.StickyTTL.Seconds()),int(p.LeastUsedWindow.Seconds()),p.MaxConnections,int(p.ConnectTimeout.Seconds()),p.MaxAttempts,int(p.HealthInterval.Seconds()),int(p.HealthTimeout.Seconds()),p.FailureThreshold,int(p.RecoveryCooldown.Seconds()),p.RecoverySuccesses,time.Now().UTC().Format(time.RFC3339Nano),id)
+	if err!=nil{return err}
+	n,_:=result.RowsAffected();if n==0{return sql.ErrNoRows}
+	return nil
+}
+
+func (s *Store) SetCredentialEnabled(ctx context.Context,id string,enabled bool)error {
+	result,err:=s.db.ExecContext(ctx,"UPDATE inbound_credentials SET enabled=? WHERE id=?",boolInt(enabled),id)
+	if err!=nil{return err}
+	n,_:=result.RowsAffected();if n==0{return sql.ErrNoRows}
+	return nil
+}
+
+func (s *Store) DeleteCredential(ctx context.Context,id string)error {
+	result,err:=s.db.ExecContext(ctx,"DELETE FROM inbound_credentials WHERE id=?",id)
+	if err!=nil{return err}
+	n,_:=result.RowsAffected();if n==0{return sql.ErrNoRows}
+	return nil
+}
+
+func (s *Store) ListGroupProxiesSummary(ctx context.Context,groupID string)([]ProxySummary,error) {
+	rows,err:=s.db.QueryContext(ctx,"SELECT p.id,p.group_id,p.protocol,p.host,p.port,p.auth_username,p.enabled,p.weight,COALESCE(h.state,'unknown') FROM upstream_proxies p LEFT JOIN proxy_health h ON h.proxy_id=p.id WHERE p.group_id=? ORDER BY p.id",groupID)
+	if err!=nil{return nil,err}
+	defer rows.Close()
+	out:=make([]ProxySummary,0)
+	for rows.Next(){
+		var p ProxySummary
+		var port,enabled int
+		if err:=rows.Scan(&p.ID,&p.GroupID,&p.Protocol,&p.Host,&port,&p.Username,&enabled,&p.Weight,&p.HealthState);err!=nil{return nil,err}
+		p.Port=uint16(port);p.Enabled=enabled==1
+		out=append(out,p)
+	}
+	return out,rows.Err()
+}
+
+func (s *Store) SetProxyEnabled(ctx context.Context,id string,enabled bool)error {
+	result,err:=s.db.ExecContext(ctx,"UPDATE upstream_proxies SET enabled=?,updated_at=? WHERE id=?",boolInt(enabled),time.Now().UTC().Format(time.RFC3339Nano),id)
+	if err!=nil{return err}
+	n,_:=result.RowsAffected();if n==0{return sql.ErrNoRows}
+	return nil
+}
+
+func (s *Store) DeleteProxy(ctx context.Context,id string)error {
+	result,err:=s.db.ExecContext(ctx,"DELETE FROM upstream_proxies WHERE id=?",id)
+	if err!=nil{return err}
+	n,_:=result.RowsAffected();if n==0{return sql.ErrNoRows}
+	return nil
 }
