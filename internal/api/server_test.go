@@ -11,6 +11,7 @@ import (
 
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/health"
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/security"
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/socks5"
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/storage"
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/upstream"
 )
@@ -346,4 +347,20 @@ func TestSuccessfulMutationsCreateSecretSafeAuditEvents(t *testing.T) {
 	}
 	invalid := apiRequest(server, token, "GET", "/api/v1/audit?limit=501", "")
 	if invalid.Code != http.StatusBadRequest { t.Fatalf("invalid limit status=%d want=%d", invalid.Code, http.StatusBadRequest) }
+}
+
+func TestGatewayControlEndpointsRequireAuthAndControlState(t *testing.T) {
+	server,token:=testServer(t)
+	gateway:=&socks5.Server{}
+	server.SetGatewayControl(gateway)
+	unauthorized:=apiRequest(server,"","POST","/api/v1/gateway/pause","")
+	if unauthorized.Code!=http.StatusUnauthorized { t.Fatalf("unauthorized status=%d",unauthorized.Code) }
+	status:=apiRequest(server,token,"GET","/api/v1/gateway/status","")
+	if status.Code!=http.StatusOK || !strings.Contains(status.Body.String(),"\"active_connections\":0") { t.Fatalf("status=%d body=%s",status.Code,status.Body.String()) }
+	pause:=apiRequest(server,token,"POST","/api/v1/gateway/pause","")
+	if pause.Code!=http.StatusOK || !strings.Contains(pause.Body.String(),"\"paused\":true") { t.Fatalf("pause=%d body=%s",pause.Code,pause.Body.String()) }
+	resume:=apiRequest(server,token,"POST","/api/v1/gateway/resume","")
+	if resume.Code!=http.StatusOK || !strings.Contains(resume.Body.String(),"\"paused\":false") { t.Fatalf("resume=%d body=%s",resume.Code,resume.Body.String()) }
+	bad:=apiRequest(server,token,"POST","/api/v1/gateway/drain",`{"timeout_seconds":301}`)
+	if bad.Code!=http.StatusBadRequest { t.Fatalf("bad drain timeout status=%d",bad.Code) }
 }
