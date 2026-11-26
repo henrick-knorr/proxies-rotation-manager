@@ -26,5 +26,25 @@ func TestMigrationIsIdempotent(t *testing.T) {
 	if err := store.Migrate(context.Background()); err != nil { t.Fatal(err) }
 	var count int
 	if err := store.DB().QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil { t.Fatal(err) }
-	if count != 1 { t.Fatalf("migration count=%d want=1",count) }
+	if count != 2 { t.Fatalf("migration count=%d want=2",count) }
+	var durationColumn, attemptColumn int
+	if err := store.DB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('proxy_selection_events') WHERE name='duration_ms'").Scan(&durationColumn); err != nil { t.Fatal(err) }
+	if err := store.DB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('proxy_selection_events') WHERE name='attempt_number'").Scan(&attemptColumn); err != nil { t.Fatal(err) }
+	if durationColumn != 1 || attemptColumn != 1 { t.Fatalf("v2 columns missing: duration=%d attempt=%d", durationColumn, attemptColumn) }
+}
+
+
+func TestMigrationUpgradesVersionOneDatabase(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, ":memory:")
+	if err != nil { t.Fatal(err) }
+	defer store.Close()
+	if _, err := store.DB().Exec("ALTER TABLE proxy_selection_events DROP COLUMN duration_ms"); err != nil { t.Fatal(err) }
+	if _, err := store.DB().Exec("ALTER TABLE proxy_selection_events DROP COLUMN attempt_number"); err != nil { t.Fatal(err) }
+	if _, err := store.DB().Exec("DELETE FROM schema_migrations WHERE version=2"); err != nil { t.Fatal(err) }
+	if _, err := store.DB().Exec("UPDATE schema_migrations SET version=1"); err != nil { t.Fatal(err) }
+	if err := store.Migrate(ctx); err != nil { t.Fatalf("upgrade v1 to v2: %v", err) }
+	var version int
+	if err := store.DB().QueryRow("SELECT MAX(version) FROM schema_migrations").Scan(&version); err != nil { t.Fatal(err) }
+	if version != 2 { t.Fatalf("version=%d want=2", version) }
 }
