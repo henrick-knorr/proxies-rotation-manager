@@ -174,6 +174,9 @@ func (s *Selector) selectSticky(ctx context.Context, groupID string, proxies []u
 	if identity == "" { identity = groupID }
 	key := groupID + ":" + identity
 	now := time.Now()
+	for existing,entry:=range s.sticky {
+		if !now.Before(entry.expires) { delete(s.sticky,existing) }
+	}
 	if entry, ok := s.sticky[key]; ok && now.Before(entry.expires) {
 		for _, p := range proxies {
 			if p.ID == entry.proxyID { return p }
