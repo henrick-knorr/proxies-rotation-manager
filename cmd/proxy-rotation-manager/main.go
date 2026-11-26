@@ -123,6 +123,7 @@ func run() error {
 	apiServer,err:=api.NewServer(store,adminToken)
 	if err!=nil{_ = socksListener.Close();return err}
 	apiServer.SetProxyTester(outbound,healthTarget)
+	apiServer.SetGatewayControl(gateway)
 	apiServer.SetPolicyUpdatedHook(func(callCtx context.Context,groupID string)error{
 		group,err:=store.GetGroup(callCtx,groupID)
 		if err!=nil{return err}
