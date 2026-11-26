@@ -130,7 +130,9 @@ func (s *Server) handle(parent context.Context, client net.Conn) error {
 		return err
 	}
 	defer upstream.Close()
-	if err := writeReply(client, repSucceeded, upstream.LocalAddr()); err != nil {
+	// The gateway does not expose the upstream proxy's local socket address
+	// as the target's bound address; return the protocol's unspecified address.
+	if err := writeReply(client, repSucceeded, nil); err != nil {
 		return err
 	}
 	return relay(client, upstream, s.RelayTimeout)
