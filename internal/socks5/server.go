@@ -67,10 +67,15 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 	if s.Authenticator == nil || s.Dialer == nil {
 		return ErrNoDialer
 	}
+	done := make(chan struct{})
 	go func() {
-		<-ctx.Done()
-		_ = listener.Close()
+		select {
+		case <-ctx.Done():
+			_ = listener.Close()
+		case <-done:
+		}
 	}()
+	defer close(done)
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
