@@ -100,13 +100,15 @@ Also test bad inbound credentials, disabled credentials, disabled groups, empty 
 
 - Atomic proxy batch persistence: any duplicate or invalid record aborts the transaction.
 - Preview-token binding: only the reviewed server-side batch can be committed; tokens are one-time and group-bound.
+- Active tunnel inventory: records appear only after successful upstream CONNECT establishment, include client/destination/upstream metadata, elapsed duration, and establishment latency, and disappear after disconnect or forced gateway close.
+- Authenticated `GET /api/v1/gateway/tunnels` returns a point-in-time snapshot; the dashboard refreshes it every 15 seconds. The snapshot excludes inbound usernames and all proxy credentials.
 - Health probe cancellation: cancelling during queue wait or jitter must release the in-flight reservation and restore the previous probe schedule.
 - Per-group health detail API: persisted health state and redacted diagnostics are returned without upstream secrets.
 - Per-group policy read API: persisted effective policy values can be retrieved.
 
 ## Known gaps before production release
 
-- Embedded dashboard covers group and credential lifecycle, policy editing, proxy CRUD/import/test, health/usage, audit, gateway controls, and secret-redacted diagnostic download. Active-tunnel inventory/latency charts and richer failover attribution remain outstanding.
+- Embedded dashboard covers group and credential lifecycle, policy editing, proxy CRUD/import/test, health/usage, audit, gateway controls, secret-redacted diagnostics, and live active-tunnel inventory with establishment latency. Historical latency distributions and richer failover attribution remain outstanding.
 - Update-existing import reconciliation is not implemented. The dashboard parses URI-column or protocol/host/port CSV and supports selecting valid, non-duplicate rows before atomic commit.
 - No complete active-tunnel/failover event/latency/per-proxy usage dashboard.
 - No subscription source manager or OmniRoute guided setup; these remain optional extensions.
@@ -117,7 +119,7 @@ Also test bad inbound credentials, disabled credentials, disabled groups, empty 
 ## Exit criteria for the debugging handoff
 
 Do not mark this checkpoint production-ready until:
-- `gofmt`, `go test ./...`, `go vet ./...`, and `go build ./...` pass.
+- `gofmt`, `go test ./...`, `go test -race ./...`, `go vet ./...`, and `go build ./...` pass.
 - Docker Compose builds and starts with non-root/read-only settings.
 - All API smoke tests and SOCKS5 end-to-end tests pass.
 - Two-group isolation, proxy failover, health recovery, and connection limits pass.
