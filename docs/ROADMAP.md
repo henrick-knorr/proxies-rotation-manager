@@ -120,4 +120,12 @@ Exit criteria: imported subscription nodes behave exactly like manually managed 
 
 
 - [x] Global gateway pause/resume, active client-socket status, and bounded graceful drain controls.
-\n\n### Embedded dashboard checkpoint\n\nThe first operator-facing UI is served from the same HTTP listener as the API (`/`). Static assets are embedded into the Go binary; there is no separate frontend container, package manager, CDN, or build-time JavaScript dependency. The UI asks for the management bearer token and stores it in `sessionStorage` for the current tab. API endpoints remain bearer-token protected. This is an initial operational slice, not Phase 4 completion: React/TypeScript migration remains a release decision. Credential and policy screens, proxy edit/delete, diagnostic bundle, active-tunnel inventory, and historical latency/failover reporting are now implemented.\n\nThe dashboard now also includes inbound credential lifecycle controls and the full group rotation/health policy editor. The credential password is displayed only in the create/rotate response flow and is not retained by the UI after the dialog is closed.\n\n**Frontend architecture note:** the current embedded UI is functional vanilla JavaScript/CSS rather than React/TypeScript. This was chosen as a no-build interim implementation; it is a documented deviation from the original stack decision and must not be represented as React completion.\n
+
+
+### Embedded dashboard checkpoint
+
+The first operator-facing UI is served from the same HTTP listener as the API (`/`). Static assets are embedded into the Go binary; there is no separate frontend container, package manager, CDN, or build-time JavaScript dependency. The UI asks for the management bearer token and stores it in `sessionStorage` for the current tab. API endpoints remain bearer-token protected. This is an initial operational slice, not Phase 4 completion: React/TypeScript migration remains a release decision. Credential and policy screens, proxy edit/delete, diagnostic bundle, active-tunnel inventory, and historical latency/failover reporting are now implemented.
+
+The dashboard now also includes inbound credential lifecycle controls and the full group rotation/health policy editor. The credential password is displayed only in the create/rotate response flow and is not retained by the UI after the dialog is closed.
+
+**Frontend architecture note:** the current embedded UI is functional vanilla JavaScript/CSS rather than React/TypeScript. This was chosen as a no-build interim implementation; it is a documented deviation from the original stack decision and must not be represented as React completion.
