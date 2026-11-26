@@ -419,3 +419,46 @@ func TestGatewayTunnelInventoryRequiresAuthentication(t *testing.T) {
 		t.Fatalf("unexpected empty inventory: %s", rec.Body.String())
 	}
 }
+
+
+func TestProxyImportUpdateExistingIsOptInAndPreservesSettings(t *testing.T) {
+	server, token := testServer(t)
+	group, err := server.store.CreateGroup(context.Background(), "import-update", "")
+	if err != nil { t.Fatal(err) }
+	record, err := storage.ParseProxyRecord("socks5://old-user:old-password@127.0.0.20:1080", group.ID)
+	if err != nil { t.Fatal(err) }
+	record.Weight = 9
+	record.MaxConnections = 7
+	proxyID, err := server.store.CreateProxy(context.Background(), record)
+	if err != nil { t.Fatal(err) }
+
+	// Default mode remains non-destructive and marks the existing endpoint as skipped.
+	plain := apiRequest(server, token, "POST", "/api/v1/groups/"+group.ID+"/proxies/import/preview",
+		`{"lines":["socks5://new-user:new-password@127.0.0.20:1080"]}`)
+	if plain.Code != http.StatusOK || !strings.Contains(plain.Body.String(), `"duplicates":1`) {
+		t.Fatalf("default preview should skip existing endpoint: %d %s", plain.Code, plain.Body.String())
+	}
+
+	preview := apiRequest(server, token, "POST", "/api/v1/groups/"+group.ID+"/proxies/import/preview",
+		`{"update_existing":true,"lines":["socks5://new-user:new-password@127.0.0.20:1080"]}`)
+	if preview.Code != http.StatusOK { t.Fatalf("update preview status=%d body=%s", preview.Code, preview.Body.String()) }
+	if strings.Contains(preview.Body.String(), "new-password") { t.Fatal("preview leaked upstream password") }
+	var result struct { Token string `json:"preview_token"`; Updated int `json:"updated"`; Rows []proxyImportRow `json:"rows"` }
+	if err := json.Unmarshal(preview.Body.Bytes(), &result); err != nil { t.Fatal(err) }
+	if result.Token == "" || result.Updated != 1 || len(result.Rows) != 1 || result.Rows[0].ProxyID != proxyID || result.Rows[0].Action != "update" {
+		t.Fatalf("unexpected update preview: %+v", result)
+	}
+	body, _ := json.Marshal(map[string]string{"preview_token":result.Token})
+	commit := apiRequest(server, token, "POST", "/api/v1/groups/"+group.ID+"/proxies/import", string(body))
+	if commit.Code != http.StatusCreated || !strings.Contains(commit.Body.String(), `"updated":1`) {
+		t.Fatalf("update commit status=%d body=%s", commit.Code, commit.Body.String())
+	}
+	proxy, err := server.store.GetProxyForProbe(context.Background(), proxyID)
+	if err != nil { t.Fatal(err) }
+	if proxy.Username != "new-user" || proxy.Password != "new-password" { t.Fatalf("upstream credentials not replaced: %+v", proxy) }
+	summaries, err := server.store.ListGroupProxiesSummary(context.Background(), group.ID)
+	if err != nil { t.Fatal(err) }
+	if len(summaries) != 1 || summaries[0].Weight != 9 || summaries[0].MaxConnections != 7 {
+		t.Fatalf("operational settings were not preserved: %+v", summaries)
+	}
+}
