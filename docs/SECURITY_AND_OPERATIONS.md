@@ -9,8 +9,9 @@ This service exposes a network proxy and is an internet-facing security boundary
 - Apply global and per-group connection limits to prevent resource exhaustion.
 
 ## Secret handling
-- Hash inbound gateway passwords using Argon2id with documented, benchmarked parameters.
-- Encrypt upstream passwords at rest using authenticated encryption such as AES-256-GCM.
+- Hash inbound gateway passwords using Argon2id; the initial implementation uses fixed memory/time/parallelism parameters and bounds accepted encoded parameters.
+- Encrypt upstream passwords at rest using AES-256-GCM. The key is loaded from a mounted secret file or environment variable; startup fails if it is missing or invalid.
+- Throttle repeated inbound SOCKS5 authentication failures per source IP with a configurable temporary block.
 - Supply the encryption key through a dedicated environment secret or mounted secret file. Never silently generate an ephemeral key when encrypted credentials already exist.
 - Fail startup clearly if encrypted secrets exist but the key is missing or invalid.
 - Document explicit key rotation and backup procedures.
@@ -33,7 +34,7 @@ This service exposes a network proxy and is an internet-facing security boundary
 - Enforce global, per-group, and optional per-upstream tunnel caps.
 - Use bounded retries with jitter; never retry after tunnel payload relay starts.
 - Bound and jitter health probes to avoid probe storms.
-- Handle TCP half-close correctly so one direction closing does not unnecessarily truncate the other.
+- Handle TCP half-close correctly so one direction closing does not unnecessarily truncate the other. The listener tracks active client sockets and closes them on process shutdown; a configurable graceful drain window remains to be implemented.
 - Drain active tunnels for a configurable period on SIGTERM/SIGINT.
 
 ## Container deployment
