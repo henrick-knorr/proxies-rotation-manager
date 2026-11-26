@@ -49,6 +49,7 @@ type Selector struct {
 	policies map[string]Policy
 	roundRobin map[string]uint64
 	sticky map[string]stickyEntry
+	active map[string]int
 }
 
 func NewSelector(source CandidateSource) *Selector {
@@ -57,6 +58,7 @@ func NewSelector(source CandidateSource) *Selector {
 		policies: make(map[string]Policy),
 		roundRobin: make(map[string]uint64),
 		sticky: make(map[string]stickyEntry),
+		active: make(map[string]int),
 	}
 }
 
@@ -86,6 +88,9 @@ func (s *Selector) Select(ctx context.Context, groupID string) (upstream.Proxy, 
 	if policy.LeastUsedWindow <= 0 { policy.LeastUsedWindow = 15 * time.Minute }
 	proxies, err := s.source.ListGroupProxies(ctx, groupID, policy.LeastUsedWindow)
 	if err != nil { return upstream.Proxy{}, err }
+	s.mu.Lock()
+	for i := range proxies { proxies[i].ActiveConnections = s.active[activeKey(groupID,proxies[i].ID)] }
+	s.mu.Unlock()
 	eligible := make([]upstream.Proxy, 0, len(proxies))
 	excluded := upstream.ExcludedProxyIDs(ctx)
 	for _, p := range proxies {
@@ -180,3 +185,21 @@ func (s *Selector) selectSticky(ctx context.Context, groupID string, proxies []u
 	s.sticky[key] = stickyEntry{proxyID: chosen.ID, expires: now.Add(policy.StickyTTL)}
 	return chosen
 }
+
+func activeKey(groupID,proxyID string)string{return groupID+"\x00"+proxyID}
+
+func (s *Selector) ConnectionOpened(groupID,proxyID string) {
+	if s==nil||groupID==""||proxyID==""{return}
+	s.mu.Lock()
+	s.active[activeKey(groupID,proxyID)]++
+	s.mu.Unlock()
+}
+
+func (s *Selector) ConnectionClosed(groupID,proxyID string) {
+	if s==nil||groupID==""||proxyID==""{return}
+	s.mu.Lock()
+	key:=activeKey(groupID,proxyID)
+	if s.active[key]>1{s.active[key]--}else{delete(s.active,key)}
+	s.mu.Unlock()
+}
+
