@@ -349,3 +349,21 @@ func (s *Store) UpstreamAttemptFailed(ctx context.Context,groupID,proxyID string
 func (s *Store) UpstreamAttemptSucceeded(ctx context.Context,groupID,proxyID string) {
 	_ = s.RecordSelection(ctx,groupID,proxyID,"connected","")
 }
+
+
+func (s *Store) LoadGroupHealth(ctx context.Context,groupID string)([]health.Snapshot,error) {
+	rows,err:=s.db.QueryContext(ctx,"SELECT p.group_id,h.proxy_id,h.state,h.consecutive_failures,h.consecutive_successes,h.last_check_at,h.last_success_at,h.cooldown_until,h.failure_category,h.diagnostic FROM proxy_health h JOIN upstream_proxies p ON p.id=h.proxy_id WHERE p.group_id=? ORDER BY h.proxy_id",groupID)
+	if err!=nil{return nil,err}
+	defer rows.Close()
+	out:=make([]health.Snapshot,0)
+	for rows.Next(){
+		var item health.Snapshot
+		var lastCheck,lastSuccess,cooldown sql.NullString
+		if err:=rows.Scan(&item.GroupID,&item.ProxyID,&item.State,&item.ConsecutiveFailures,&item.ConsecutiveSuccesses,&lastCheck,&lastSuccess,&cooldown,&item.FailureCategory,&item.Diagnostic);err!=nil{return nil,err}
+		if lastCheck.Valid{item.LastCheck,_=time.Parse(time.RFC3339Nano,lastCheck.String)}
+		if lastSuccess.Valid{item.LastSuccess,_=time.Parse(time.RFC3339Nano,lastSuccess.String)}
+		if cooldown.Valid{item.CooldownUntil,_=time.Parse(time.RFC3339Nano,cooldown.String)}
+		out=append(out,item)
+	}
+	return out,rows.Err()
+}
