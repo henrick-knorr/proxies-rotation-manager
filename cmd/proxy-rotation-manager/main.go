@@ -142,7 +142,7 @@ func run() error {
 		defer ticker.Stop()
 		for {
 			pruneCtx,cancel:=context.WithTimeout(ctx,5*time.Second)
-			if _,err:=store.PruneSelectionEvents(pruneCtx,30*24*time.Hour);err!=nil&&ctx.Err()==nil{slog.Warn("selection event retention cleanup failed","error",err)}
+			if _,err:=store.PruneSelectionEvents(pruneCtx,envDuration("SELECTION_EVENT_RETENTION",30*24*time.Hour));err!=nil&&ctx.Err()==nil{slog.Warn("selection event retention cleanup failed","error",err)}
 			cancel()
 			select {
 			case <-ctx.Done():return
