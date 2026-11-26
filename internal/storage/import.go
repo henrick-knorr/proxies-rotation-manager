@@ -19,6 +19,7 @@ type ProxyImportUpdate struct {
 	ExpectedHost string
 	ExpectedPort uint16
 	ExpectedUsername string
+	ExpectedUpdatedAt time.Time
 	Record ProxyRecord
 }
 
@@ -83,11 +84,13 @@ func (s *Store) ApplyProxyImport(ctx context.Context, groupID string, creates []
 		key := strings.ToLower(p.Protocol)+"|"+strings.ToLower(p.Host)+"|"+fmt.Sprint(p.Port)
 		if seen[key] { return nil, nil, errors.New("duplicate endpoint in import batch") }
 		seen[key] = true
-		var currentProtocol, currentHost, currentUsername string
+		var currentProtocol, currentHost, currentUsername, currentUpdated string
 		var currentPort int
-		err := tx.QueryRowContext(ctx, "SELECT protocol,host,port,auth_username FROM upstream_proxies WHERE id=? AND group_id=?", item.ID, groupID).Scan(&currentProtocol, &currentHost, &currentPort, &currentUsername)
+		err := tx.QueryRowContext(ctx, "SELECT protocol,host,port,auth_username,updated_at FROM upstream_proxies WHERE id=? AND group_id=?", item.ID, groupID).Scan(&currentProtocol, &currentHost, &currentPort, &currentUsername, &currentUpdated)
 		if err != nil { return nil, nil, err }
-		if !strings.EqualFold(currentProtocol, item.ExpectedProtocol) || !strings.EqualFold(currentHost, item.ExpectedHost) || currentPort != int(item.ExpectedPort) || currentUsername != item.ExpectedUsername {
+		parsedUpdated, parseErr := time.Parse(time.RFC3339Nano, currentUpdated)
+		if parseErr != nil { return nil, nil, parseErr }
+		if !strings.EqualFold(currentProtocol, item.ExpectedProtocol) || !strings.EqualFold(currentHost, item.ExpectedHost) || currentPort != int(item.ExpectedPort) || currentUsername != item.ExpectedUsername || !parsedUpdated.Equal(item.ExpectedUpdatedAt) {
 			return nil, nil, errors.New("existing proxy changed after import preview")
 		}
 		var collision int
