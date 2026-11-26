@@ -95,9 +95,11 @@ func (s *Selector) Select(ctx context.Context, groupID string) (upstream.Proxy, 
 	proxies, err := s.source.ListGroupProxies(ctx, groupID, policy.LeastUsedWindow)
 	if err != nil { return upstream.Proxy{}, err }
 	eligible := make([]upstream.Proxy, 0, len(proxies))
+	excluded := upstream.ExcludedProxyIDs(ctx)
 	for _, p := range proxies {
 		// Ownership is checked again here; a faulty repository adapter cannot
 		// leak another group's upstream into this selection.
+		if _, skip := excluded[p.ID]; skip { continue }
 		if p.GroupID != groupID || p.ID == "" || !p.Enabled || !p.Healthy || p.Quarantined { continue }
 		if p.MaxConnections > 0 && p.ActiveConnections >= p.MaxConnections { continue }
 		eligible = append(eligible, p)
