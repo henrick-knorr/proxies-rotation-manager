@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Proxy Rotation Manager</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div><div class="eyebrow">OPERATIONS CONSOLE</div><h1>Proxy Rotation Manager</h1></div>
+    <div class="top-actions"><span id="gateway-pill" class="pill muted">Checking gateway</span><button id="refresh" class="secondary">Refresh</button></div>
+  </header>
+  <main>
+    <section id="login" class="panel login-panel">
+      <h2>Management access</h2><p>Enter the management API token to load this instance. The token is held in this browser tab only.</p>
+      <form id="login-form"><label for="token">Admin API token</label><input id="token" type="password" autocomplete="off" required minlength="32" placeholder="Paste ADMIN_API_TOKEN"><button type="submit">Connect</button></form>
+      <p id="login-error" class="error" role="alert"></p>
+    </section>
+    <section id="app" hidden>
+      <div id="notice" class="notice" role="status"></div>
+      <div class="stats-grid" id="overview"></div>
+      <div class="layout">
+        <aside class="panel groups-panel">
+          <div class="section-head"><h2>Groups</h2><button id="new-group" class="small">New</button></div>
+          <div id="groups" class="group-list"></div>
+        </aside>
+        <section class="content">
+          <div class="panel">
+            <div class="section-head"><div><div class="eyebrow">SELECTED POOL</div><h2 id="group-title">Choose a group</h2></div><button id="toggle-group" class="secondary small" disabled>Disable group</button></div>
+            <div id="group-summary" class="muted">Select a group to inspect its upstream pool.</div>
+          </div>
+          <div class="panel">
+            <div class="section-head"><h2>Upstream proxies</h2><div class="inline-actions"><button id="add-proxy" class="small" disabled>Add proxy</button><button id="import-proxies" class="secondary small" disabled>Bulk import</button></div></div>
+            <div class="table-wrap"><table><thead><tr><th>Endpoint</th><th>Protocol</th><th>Health</th><th>Enabled</th><th>Weight</th><th>Actions</th></tr></thead><tbody id="proxy-rows"><tr><td colspan="6" class="muted">No group selected.</td></tr></tbody></table></div>
+          </div>
+          <div class="two-col">
+            <div class="panel"><div class="section-head"><h2>Usage · 24 hours</h2><button id="load-usage" class="secondary small" disabled>Refresh</button></div><div id="usage" class="muted">Select a group.</div></div>
+            <div class="panel"><div class="section-head"><h2>Health checks</h2><button id="load-health" class="secondary small" disabled>Refresh</button></div><div id="health" class="muted">Select a group.</div></div>
+          </div>
+        </section>
+      </div>
+      <section class="panel gateway-panel">
+        <div class="section-head"><div><div class="eyebrow">SERVICE CONTROL</div><h2>SOCKS5 gateway</h2></div><div class="inline-actions"><button id="pause" class="secondary small">Pause</button><button id="resume" class="small">Resume</button><button id="drain" class="danger small">Drain · 20s</button></div></div>
+        <p id="gateway-detail" class="muted">Loading gateway status…</p>
+      </section>
+      <section class="panel"><div class="section-head"><h2>Recent management audit</h2><button id="load-audit" class="secondary small">Refresh</button></div><div id="audit" class="muted">Loading audit events…</div></section>
+    </section>
+    <footer>Single-instance control plane · Keep the management API behind a trusted network or TLS reverse proxy.</footer>
+  </main>
+  <dialog id="modal"><form method="dialog" id="modal-form"><div class="section-head"><h2 id="modal-title">Action</h2><button class="icon-button" value="cancel" aria-label="Close">×</button></div><div id="modal-body"></div><div class="modal-actions"><button value="cancel" class="secondary">Cancel</button><button id="modal-submit" value="default">Continue</button></div></form></dialog>
+  <script src="/app.js" defer></script>
+</body>
+</html>
