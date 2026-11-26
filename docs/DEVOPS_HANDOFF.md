@@ -117,7 +117,7 @@ Also test bad inbound credentials, disabled credentials, disabled groups, empty 
 
 ## Known gaps before production release
 
-- Embedded dashboard covers group and credential lifecycle, policy editing, proxy CRUD/import/test, health/usage, audit, gateway controls, secret-redacted diagnostics, and live active-tunnel inventory with establishment latency. Historical latency distributions and richer failover attribution remain outstanding.
+- Embedded dashboard covers group and credential lifecycle, policy editing, proxy CRUD/import/test, health/usage, audit, gateway controls, secret-redacted diagnostics, and live active-tunnel inventory with establishment latency. Historical latency percentiles, per-CONNECT attempt-chain correlation, and recovered/exhausted failover counts are implemented; validate them with the schema v3 checks above.
 - Import reconciliation is opt-in. Preview identifies matching protocol/host/port endpoints and commit atomically replaces upstream username/password while preserving operational settings. The preview token binds the group and reviewed update identity/revision timestamp; even a password-only operator edit after preview makes the update stale and rejects the complete batch. Multiple existing proxies sharing one protocol/host/port are treated as ambiguous and require manual resolution. Default import mode remains non-destructive and skips duplicates.
 - No subscription source manager or OmniRoute guided setup; these remain optional extensions.
 - Global pause/resume/status and bounded drain controls are implemented. Drain is global to the single gateway process; successful drain leaves admission paused, while timeout closes remaining sockets. Per-group pause is not implemented.
