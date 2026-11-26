@@ -343,7 +343,12 @@ func (s *Store) RecordSelectionDetailed(ctx context.Context, groupID, proxyID, c
 
 // UpstreamAttemptCompleted implements upstream.AttemptMetricsObserver.
 func (s *Store) UpstreamAttemptCompleted(ctx context.Context, groupID, proxyID, chainID string, attempt int, result, failureCategory string, duration time.Duration) {
-	_ = s.RecordSelectionDetailed(ctx, groupID, proxyID, chainID, result, failureCategory, duration, attempt)
+	// A timed-out CONNECT may cancel its request context just before this
+	// callback. Preserve telemetry without allowing a stalled DB write to
+	// block connection handling indefinitely.
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	_ = s.RecordSelectionDetailed(writeCtx, groupID, proxyID, chainID, result, failureCategory, duration, attempt)
 }
 
 func boolInt(value bool)int{if value{return 1};return 0}
