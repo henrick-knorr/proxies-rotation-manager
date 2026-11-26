@@ -367,3 +367,24 @@ func (s *Store) LoadGroupHealth(ctx context.Context,groupID string)([]health.Sna
 	}
 	return out,rows.Err()
 }
+
+
+func (s *Store) ListHealthGroups(ctx context.Context)([]health.GroupConfig,error) {
+	rows,err:=s.db.QueryContext(ctx,"SELECT id,enabled,least_used_window_seconds,health_interval_seconds,health_timeout_seconds,failure_threshold,recovery_cooldown_seconds,recovery_successes FROM groups ORDER BY id")
+	if err!=nil{return nil,err}
+	defer rows.Close()
+	out:=make([]health.GroupConfig,0)
+	for rows.Next(){
+		var item health.GroupConfig
+		var enabled int
+		var least,interval,timeout,cooldown int64
+		if err:=rows.Scan(&item.ID,&enabled,&least,&interval,&timeout,&item.FailureThreshold,&cooldown,&item.RecoverySuccesses);err!=nil{return nil,err}
+		item.Enabled=enabled==1
+		item.LeastUsedWindow=time.Duration(least)*time.Second
+		item.HealthInterval=time.Duration(interval)*time.Second
+		item.HealthTimeout=time.Duration(timeout)*time.Second
+		item.RecoveryCooldown=time.Duration(cooldown)*time.Second
+		out=append(out,item)
+	}
+	return out,rows.Err()
+}
