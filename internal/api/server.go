@@ -316,7 +316,7 @@ func (s *Server) previewProxyImport(w http.ResponseWriter,r *http.Request) {
 				if request.UpdateExisting {
 					current:=matches[0]
 					row.Action="update";row.ProxyID=current.ID
-					updates=append(updates,storage.ProxyImportUpdate{ID:current.ID,ExpectedProtocol:current.Protocol,ExpectedHost:current.Host,ExpectedPort:current.Port,ExpectedUsername:current.Username,Record:record})
+					updates=append(updates,storage.ProxyImportUpdate{ID:current.ID,ExpectedProtocol:current.Protocol,ExpectedHost:current.Host,ExpectedPort:current.Port,ExpectedUsername:current.Username,ExpectedUpdatedAt:current.UpdatedAt,Record:record})
 					valid++;updated++
 				} else {
 					row.Duplicate=true;row.Action="skip";duplicates++
