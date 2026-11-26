@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/health"
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/security"
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/storage"
 )
@@ -154,4 +155,23 @@ func TestProxyImportCommitIsAtomicAndPreviewBound(t *testing.T) {
 	proxies, err := server.store.ListGroupProxiesSummary(context.Background(), group.ID)
 	if err != nil { t.Fatal(err) }
 	if len(proxies) != 3 { t.Fatalf("unexpected partial/stale import: proxy count=%d want=3", len(proxies)) }
+}
+
+
+func TestGroupHealthReturnsPersistedProxyStateWithoutSecrets(t *testing.T) {
+	server, token := testServer(t)
+	group, err := server.store.CreateGroup(context.Background(), "health-detail", "")
+	if err != nil { t.Fatal(err) }
+	proxy, err := storage.ParseProxyRecord("socks5://health-user:top-secret@127.0.0.9:1080", group.ID)
+	if err != nil { t.Fatal(err) }
+	proxyID, err := server.store.CreateProxy(context.Background(), proxy)
+	if err != nil { t.Fatal(err) }
+	snapshot := health.Snapshot{GroupID:group.ID, ProxyID:proxyID, State:health.Degraded, ConsecutiveFailures:1, FailureCategory:"connect", Diagnostic:"connection refused"}
+	if err := server.store.SaveHealthSnapshot(context.Background(), snapshot); err != nil { t.Fatal(err) }
+	rec := apiRequest(server, token, "GET", "/api/v1/groups/"+group.ID+"/health", "")
+	if rec.Code != http.StatusOK { t.Fatalf("health status=%d body=%s", rec.Code, rec.Body.String()) }
+	if !strings.Contains(rec.Body.String(), proxyID) || !strings.Contains(rec.Body.String(), "degraded") {
+		t.Fatalf("health detail missing: %s", rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "top-secret") { t.Fatal("health response leaked upstream password") }
 }
