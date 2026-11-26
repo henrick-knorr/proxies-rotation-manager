@@ -10,7 +10,7 @@ Inbound username/password credentials select isolated proxy groups. Each group h
 
 ## Status
 
-Planning / architecture phase. No runtime functionality is claimed yet.
+Phase 1 implementation has started. The first code increment adds an authenticated SOCKS5 CONNECT server core with injected group-authentication and upstream-dialer interfaces plus protocol tests. It is not yet wired into a runnable application or verified end-to-end against real upstream adapters; no complete gateway release is claimed.
 
 ## Planning documents
 
