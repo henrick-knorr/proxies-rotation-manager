@@ -51,7 +51,7 @@ Exit criteria: two credential pairs select two isolated pools reliably after res
 - Implement independent per-group policies and validated runtime updates.
 - Select per new SOCKS5 CONNECT session; existing tunnels remain pinned.
 - Implement bounded connection-establishment retries and failure classification.
-- Implement health state machine, quarantine, cooldown, jittered recovery probes, and manual tests.
+- Implement health state machine, quarantine, cooldown, jittered recovery probes, cancellation-safe probe scheduling, and regression tests.
 - Implement global/group/upstream connection caps and concurrency-safe counters.
 
 Exit criteria: strategy behavior is deterministic in tests; real connections rotate; failed upstreams are bypassed and later re-tested without client reconfiguration.
@@ -63,7 +63,8 @@ Exit criteria: strategy behavior is deterministic in tests; real connections rot
 - Proxy management and import preview/commit UI.
 - Per-group rotation and health settings with validation and effective-value display.
 - [x] Per-group proxy health and credential count summary API.
-- [ ] Health monitor, active tunnels, failover events, latency, and per-group/per-proxy usage.
+- [x] Persisted per-proxy health detail API with redacted diagnostics.
+- [ ] Active tunnels, failover event history, latency metrics, and per-proxy usage.
 - Audit trail, secret redaction, diagnostic bundle, pause/resume, and drain controls.
 
 Exit criteria: all core management operations are available in the UI and reflect persisted/live service state.
