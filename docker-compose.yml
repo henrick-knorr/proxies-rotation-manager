@@ -1,0 +1,48 @@
+services:
+  proxy-rotation-manager:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: proxy-rotation-manager:local
+    container_name: proxy-rotation-manager
+    restart: unless-stopped
+    init: true
+    read_only: true
+    user: "65532:65532"
+    ports:
+      - "${SOCKS5_PORT:-1080}:1080/tcp"
+      - "${HTTP_PORT:-8080}:8080/tcp"
+    environment:
+      DATABASE_PATH: /data/proxies.db
+      SOCKS5_LISTEN_ADDR: ":1080"
+      HTTP_LISTEN_ADDR: ":8080"
+      ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:?Set ADMIN_API_TOKEN in .env}
+      ENCRYPTION_KEY_FILE: /run/secrets/encryption_key
+      HEALTH_PROBE_TARGET: ${HEALTH_PROBE_TARGET:?Set HEALTH_PROBE_TARGET in .env}
+      MAX_ACTIVE_CONNECTIONS: ${MAX_ACTIVE_CONNECTIONS:-10000}
+      HEALTH_PROBE_CONCURRENCY: ${HEALTH_PROBE_CONCURRENCY:-8}
+      RELAY_IDLE_TIMEOUT: ${RELAY_IDLE_TIMEOUT:-5m}
+    volumes:
+      - proxy_rotation_data:/data
+    secrets:
+      - encryption_key
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "/app/proxy-rotation-manager", "healthcheck"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  proxy_rotation_data:
+
+secrets:
+  encryption_key:
+    file: ./secrets/encryption_key
