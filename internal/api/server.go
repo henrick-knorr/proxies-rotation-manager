@@ -16,6 +16,37 @@ import (
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/storage"
 )
 
+type groupResponse struct {
+	ID string `json:"id"`
+	Name string `json:"name"`
+	Description string `json:"description"`
+	Enabled bool `json:"enabled"`
+	RotationStrategy string `json:"rotation_strategy"`
+	StickyTTLSeconds int64 `json:"sticky_ttl_seconds"`
+	LeastUsedWindowSeconds int64 `json:"least_used_window_seconds"`
+	MaxConnections int `json:"max_connections"`
+	ConnectTimeoutSeconds int64 `json:"connect_timeout_seconds"`
+	MaxAttempts int `json:"max_attempts"`
+	HealthIntervalSeconds int64 `json:"health_interval_seconds"`
+	HealthTimeoutSeconds int64 `json:"health_timeout_seconds"`
+	FailureThreshold int `json:"failure_threshold"`
+	RecoveryCooldownSeconds int64 `json:"recovery_cooldown_seconds"`
+	RecoverySuccesses int `json:"recovery_successes"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func toGroupResponse(g storage.Group) groupResponse {
+	return groupResponse{
+		ID:g.ID,Name:g.Name,Description:g.Description,Enabled:g.Enabled,RotationStrategy:g.RotationStrategy,
+		StickyTTLSeconds:int64(g.StickyTTL.Seconds()),LeastUsedWindowSeconds:int64(g.LeastUsedWindow.Seconds()),
+		MaxConnections:g.MaxConnections,ConnectTimeoutSeconds:int64(g.ConnectTimeout.Seconds()),MaxAttempts:g.MaxAttempts,
+		HealthIntervalSeconds:int64(g.HealthInterval.Seconds()),HealthTimeoutSeconds:int64(g.HealthTimeout.Seconds()),
+		FailureThreshold:g.FailureThreshold,RecoveryCooldownSeconds:int64(g.RecoveryCooldown.Seconds()),
+		RecoverySuccesses:g.RecoverySuccesses,CreatedAt:g.CreatedAt,UpdatedAt:g.UpdatedAt,
+	}
+}
+
 type Server struct {
 	store *storage.Store
 	adminToken string
@@ -77,7 +108,9 @@ func (s *Server) healthz(w http.ResponseWriter,r *http.Request) {
 func (s *Server) listGroups(w http.ResponseWriter,r *http.Request) {
 	groups,err:=s.store.ListGroups(r.Context())
 	if err!=nil{writeError(w,http.StatusInternalServerError,"could not list groups");return}
-	writeJSON(w,http.StatusOK,groups)
+	responses:=make([]groupResponse,0,len(groups))
+	for _,group:=range groups{responses=append(responses,toGroupResponse(group))}
+	writeJSON(w,http.StatusOK,responses)
 }
 
 func (s *Server) createGroup(w http.ResponseWriter,r *http.Request) {
@@ -85,13 +118,13 @@ func (s *Server) createGroup(w http.ResponseWriter,r *http.Request) {
 	if !decodeJSON(w,r,&request){return}
 	group,err:=s.store.CreateGroup(r.Context(),request.Name,request.Description)
 	if err!=nil{writeError(w,http.StatusBadRequest,"could not create group");return}
-	writeJSON(w,http.StatusCreated,group)
+	writeJSON(w,http.StatusCreated,toGroupResponse(group))
 }
 
 func (s *Server) getGroup(w http.ResponseWriter,r *http.Request) {
 	group,err:=s.store.GetGroup(r.Context(),r.PathValue("id"))
 	if err!=nil{writeError(w,http.StatusNotFound,"group not found");return}
-	writeJSON(w,http.StatusOK,group)
+	writeJSON(w,http.StatusOK,toGroupResponse(group))
 }
 
 func (s *Server) updateGroup(w http.ResponseWriter,r *http.Request) {
