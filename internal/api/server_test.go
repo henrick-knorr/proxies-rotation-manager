@@ -7,10 +7,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/health"
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/security"
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/storage"
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/upstream"
 )
 
 func testServer(t *testing.T)(*Server,string) {
@@ -190,5 +192,54 @@ func TestGetGroupPolicyReturnsPersistedValues(t *testing.T) {
 	}
 	if policy["max_attempts"] != float64(group.MaxAttempts) {
 		t.Fatalf("max_attempts=%v want=%d", policy["max_attempts"], group.MaxAttempts)
+	}
+}
+
+
+type fakeProxyTester struct {
+	result upstream.ProbeResult
+	called bool
+	target string
+	proxyID string
+}
+
+func (f *fakeProxyTester) ProbeEgress(_ context.Context, proxy upstream.Proxy, target string) upstream.ProbeResult {
+	f.called = true
+	f.target = target
+	f.proxyID = proxy.ID
+	return f.result
+}
+
+func TestProxyConnectionTestUsesRealTesterAndRedactsSecrets(t *testing.T) {
+	server, token := testServer(t)
+	group, err := server.store.CreateGroup(context.Background(), "proxy-test", "")
+	if err != nil { t.Fatal(err) }
+	record, err := storage.ParseProxyRecord("http://probe-user:probe-secret@127.0.0.8:8080", group.ID)
+	if err != nil { t.Fatal(err) }
+	proxyID, err := server.store.CreateProxy(context.Background(), record)
+	if err != nil { t.Fatal(err) }
+
+	tester := &fakeProxyTester{result: upstream.ProbeResult{
+		Reachable:true, Negotiated:true, Egress:true, Latency:125*time.Millisecond,
+	}}
+	server.SetProxyTester(tester, "example.com:443")
+	rec := apiRequest(server, token, "POST", "/api/v1/proxies/"+proxyID+"/test", "")
+	if rec.Code != http.StatusOK { t.Fatalf("test status=%d body=%s", rec.Code, rec.Body.String()) }
+	if !tester.called || tester.target != "example.com:443" || tester.proxyID != proxyID {
+		t.Fatalf("tester was not called with expected proxy/target: %+v", tester)
+	}
+	for _, expected := range []string{`"reachable":true`, `"negotiated":true`, `"egress":true`, `"latency_ms":125`} {
+		if !strings.Contains(rec.Body.String(), expected) { t.Fatalf("missing %s: %s", expected, rec.Body.String()) }
+	}
+	if strings.Contains(rec.Body.String(), "probe-secret") || strings.Contains(rec.Body.String(), "probe-user") {
+		t.Fatal("proxy credentials leaked in connectivity test response")
+	}
+}
+
+func TestProxyConnectionTestUnavailableWithoutTester(t *testing.T) {
+	server, token := testServer(t)
+	rec := apiRequest(server, token, "POST", "/api/v1/proxies/missing/test", "")
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status=%d want=%d body=%s", rec.Code, http.StatusServiceUnavailable, rec.Body.String())
 	}
 }
