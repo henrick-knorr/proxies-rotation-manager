@@ -100,3 +100,24 @@ func TestRejectsNoAuthenticationMethod(t *testing.T) {
 	if reply != [2]byte{version5, methodReject} { t.Fatalf("unexpected rejection: %v", reply) }
 	if err := <-done; err == nil { t.Fatal("expected authentication failure") }
 }
+
+func TestPauseResumeAndDrainGatewaySessions(t *testing.T) {
+	server:=&Server{}
+	client,peer:=net.Pipe()
+	defer peer.Close()
+	if !server.track(context.Background(),client) { t.Fatal("expected active connection to be tracked") }
+	paused:=server.Pause()
+	if !paused.Paused || paused.ActiveConnections!=1 { t.Fatalf("pause status=%+v",paused) }
+	rejected,rejectedPeer:=net.Pipe()
+	defer rejectedPeer.Close()
+	if server.track(context.Background(),rejected) { t.Fatal("paused gateway admitted a new session") }
+	_ = rejected.Close()
+	resumed:=server.Resume()
+	if resumed.Paused || resumed.ActiveConnections!=1 { t.Fatalf("resume status=%+v",resumed) }
+	ctx,cancel:=context.WithTimeout(context.Background(),30*time.Millisecond)
+	defer cancel()
+	status,err:=server.Drain(ctx)
+	if err==nil { t.Fatal("expected timeout with active connection") }
+	if !status.Paused || status.ActiveConnections!=0 { t.Fatalf("drain status=%+v",status) }
+	if _,err:=client.Write([]byte("x"));err==nil { t.Fatal("active socket was not force-closed") }
+}
