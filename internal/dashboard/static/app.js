@@ -3,6 +3,32 @@
   const state = { token: sessionStorage.getItem("prm_admin_token") || "", groups: [], selected: "", proxies: [] };
   const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const fmt = (value) => value ? new Date(value).toLocaleString() : "—";
+  const parseCSV = input => {
+    const rows=[];let row=[],field="",quoted=false;
+    for(let i=0;i<input.length;i++){const ch=input[i];if(quoted){if(ch==='"'&&input[i+1]==='"'){field+='"';i++;}else if(ch==='"'){quoted=false;}else{field+=ch;}}else if(ch==='"'&&field===""){quoted=true;}else if(ch===","){row.push(field);field="";}else if(ch==="\\n"||ch==="\\r"){if(ch==="\\r"&&input[i+1]==="\\n")i++;row.push(field);rows.push(row);row=[];field="";}else{field+=ch;}}
+    if(quoted)throw new Error("CSV contains an unterminated quoted field.");
+    if(field!==""||row.length){row.push(field);rows.push(row);}
+    return rows;
+  };
+  const parseImportInput = input => {
+    const trimmed=input.trim();if(!trimmed)return [];
+    const first=trimmed.split(/\\r?\\n/,1)[0];
+    if(!first.includes(","))return input.split(/\\r?\\n/);
+    const rows=parseCSV(input);if(rows.length<2)throw new Error("CSV must include a header row and at least one data row.");
+    const headers=rows[0].map(x=>x.trim().toLowerCase());
+    const uriIndex=headers.indexOf("uri"),protocolIndex=headers.indexOf("protocol"),hostIndex=headers.indexOf("host"),portIndex=headers.indexOf("port"),userIndex=headers.indexOf("username"),passIndex=headers.indexOf("password");
+    if(uriIndex<0&&(protocolIndex<0||hostIndex<0||portIndex<0))throw new Error("CSV headers must contain uri or protocol,host,port (optional username,password).");
+    return rows.slice(1).filter(row=>row.some(x=>x.trim()!=="")).map(row=>{
+      if(uriIndex>=0)return (row[uriIndex]||"").trim()||"invalid-empty-uri";
+      const protocol=(row[protocolIndex]||"socks5").trim().toLowerCase().replace(/:\\/$/,"");
+      const host=(row[hostIndex]||"").trim(),port=(row[portIndex]||"").trim(),username=(row[userIndex]||"").trim(),password=(row[passIndex]||"").trim();
+      if(!host||!port)return "invalid-csv-row";
+      const scheme=["socks5","http","https"].includes(protocol)?protocol:"invalid";
+      const auth=username?encodeURIComponent(username)+":"+encodeURIComponent(password)+"@":"";
+      const target=host.includes(":")&&!host.startsWith("[")?"["+host+"]":host;
+      return scheme+"://"+auth+target+":"+port;
+    });
+  };
   const api = async (path, options = {}) => {
     const response = await fetch(path, { ...options, headers: { "Authorization": "Bearer " + state.token, ...(options.body ? {"Content-Type":"application/json"} : {}), ...(options.headers || {}) } });
     if (response.status === 204) return null;
@@ -85,7 +111,7 @@
   $("diagnostics").onclick = async()=>{try{const data=await api("/api/v1/diagnostics");const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download="proxy-rotation-diagnostics-"+new Date().toISOString().replace(/[:.]/g,"-")+".json";document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);notify("Secret-redacted diagnostic bundle downloaded.");}catch(e){notify(e.message,true);}};
   $("new-group").onclick = () => modal("Create group",'<label>Group name<input name="name" required maxlength="120"></label><label>Description<input name="description" maxlength="500"></label>',"Create",async()=>{const f=new FormData($("modal-form"));const g=await api("/api/v1/groups",{method:"POST",body:JSON.stringify({name:f.get("name"),description:f.get("description")})});state.selected=g.id;notify("Group created.");await load();});
   $("add-proxy").onclick = () => modal("Add upstream proxy",'<p>Use a proxy URI. Supported schemes: socks5://, http://, https://. Credentials are encrypted before persistence.</p><label>Proxy URI<input name="uri" required placeholder="socks5://user:password@host:1080"></label>',"Add proxy",async()=>{const uri=new FormData($("modal-form")).get("uri");await api("/api/v1/groups/"+state.selected+"/proxies",{method:"POST",body:JSON.stringify({uri})});notify("Upstream proxy added.");await loadGroup();});
-  $("import-proxies").onclick = () => { let previewToken = ""; modal("Bulk import proxies",'<p>Paste one proxy URI per line. Preview validates and detects duplicates before the one-time commit.</p><label>Proxy URI list<textarea name="lines" required placeholder="socks5://user:pass@host:1080&#10;http://host:8080"></textarea></label><div id="preview-result"></div>',"Preview",async()=>{if(previewToken){await api("/api/v1/groups/"+state.selected+"/proxies/import",{method:"POST",body:JSON.stringify({preview_token:previewToken})});notify("Import committed.");await loadGroup();return true;}const lines=new FormData($("modal-form")).get("lines").split(/\r?\n/);const preview=await api("/api/v1/groups/"+state.selected+"/proxies/import/preview",{method:"POST",body:JSON.stringify({lines})});$("preview-result").textContent=preview.valid+" valid · "+preview.invalid+" invalid · "+preview.duplicates+" duplicates";if(preview.preview_token&&preview.valid>0){previewToken=preview.preview_token;$("modal-submit").textContent="Commit "+preview.valid+" proxies";return false;} $("modal-submit").disabled=true;return false;}); };
+  $("import-proxies").onclick = () => { let previewToken = "";let importLines=[];let eligible=[];modal("Bulk import proxies",'<p>Paste proxy URIs one per line, or CSV with a header row containing <code>uri</code> or <code>protocol,host,port</code> and optional <code>username,password</code>. Select which valid, non-duplicate rows to commit.</p><label>Proxy URI list or CSV<textarea name="lines" required placeholder="socks5://user:pass@host:1080&#10;http://host:8080"></textarea></label><div id="preview-result"></div>',"Preview",async()=>{if(previewToken){const selected=[...$("preview-result").querySelectorAll("[data-import-line]:checked")].map(x=>Number(x.dataset.importLine));if(!selected.length)throw new Error("Select at least one valid row to commit.");let token=previewToken;if(selected.length!==eligible.length){const chosen=selected.map(line=>importLines[line-1]);const revised=await api("/api/v1/groups/"+state.selected+"/proxies/import/preview",{method:"POST",body:JSON.stringify({lines:chosen})});if(!revised.preview_token||!revised.valid)throw new Error("Selected rows are no longer importable. Preview the batch again.");token=revised.preview_token;}await api("/api/v1/groups/"+state.selected+"/proxies/import",{method:"POST",body:JSON.stringify({preview_token:token})});notify("Selected proxy rows imported.");await loadGroup();return true;}importLines=parseImportInput(new FormData($("modal-form")).get("lines"));if(!importLines.length||importLines.length>500)throw new Error("Provide between 1 and 500 URI or CSV rows.");const preview=await api("/api/v1/groups/"+state.selected+"/proxies/import/preview",{method:"POST",body:JSON.stringify({lines:importLines})});eligible=preview.rows.filter(row=>row.valid&&!row.duplicate);$("preview-result").innerHTML='<p>'+preview.valid+' valid · '+preview.invalid+' invalid · '+preview.duplicates+' duplicates. Check rows to import:</p><div class="import-rows">'+preview.rows.map(row=>'<label class="import-row">'+(row.valid&&!row.duplicate?'<input type="checkbox" data-import-line="'+row.line+'" checked>':'<span class="muted">—</span>')+'<span>Line '+row.line+' · '+esc(row.protocol||"invalid")+' · '+esc(row.host||row.error||"")+(row.port?":"+esc(row.port):"")+(row.duplicate?' · duplicate':"")+'</span></label>').join("")+'</div>';if(preview.preview_token&&eligible.length){previewToken=preview.preview_token;$("modal-submit").textContent="Commit selected "+eligible.length+" proxies";return false;} $("modal-submit").disabled=true;return false;}); };
   $("new-credential").onclick=createCredential;
   $("edit-policy").onclick=editPolicy;
   $("toggle-group").onclick = async()=>{const g=state.groups.find(x=>x.id===state.selected);await api("/api/v1/groups/"+g.id,{method:"PATCH",body:JSON.stringify({enabled:!g.enabled})});notify("Group status updated.");await load();};
