@@ -68,7 +68,7 @@ type Server struct {
 	importPreviews map[string]importPreview
 	proxyTester interface { ProbeEgress(context.Context, upstream.Proxy, string) upstream.ProbeResult }
 	probeTarget string
-	gatewayControl interface { Status() socks5.GatewayStatus; Pause() socks5.GatewayStatus; Resume() socks5.GatewayStatus; Drain(context.Context) (socks5.GatewayStatus,error) }
+	gatewayControl interface { Status() socks5.GatewayStatus; ActiveTunnels() []socks5.ActiveTunnel; Pause() socks5.GatewayStatus; Resume() socks5.GatewayStatus; Drain(context.Context) (socks5.GatewayStatus,error) }
 }
 
 func NewServer(store *storage.Store,adminToken string)(*Server,error) {
@@ -114,6 +114,7 @@ func (s *Server) Handler()http.Handler {
 	mux.Handle("GET /api/v1/audit", s.protect(http.HandlerFunc(s.listAuditEvents)))
 	mux.Handle("GET /api/v1/diagnostics",s.protect(http.HandlerFunc(s.diagnosticBundle)))
 	mux.Handle("GET /api/v1/gateway/status",s.protect(http.HandlerFunc(s.gatewayStatus)))
+	mux.Handle("GET /api/v1/gateway/tunnels",s.protect(http.HandlerFunc(s.gatewayTunnels)))
 	mux.Handle("POST /api/v1/gateway/pause",s.protect(http.HandlerFunc(s.pauseGateway)))
 	mux.Handle("POST /api/v1/gateway/resume",s.protect(http.HandlerFunc(s.resumeGateway)))
 	mux.Handle("POST /api/v1/gateway/drain",s.protect(http.HandlerFunc(s.drainGateway)))
@@ -849,6 +850,12 @@ func (s *Server) diagnosticBundle(w http.ResponseWriter, r *http.Request) {
 func (s *Server) gatewayStatus(w http.ResponseWriter,r *http.Request) {
 	if s.gatewayControl==nil { writeError(w,http.StatusServiceUnavailable,"gateway controls are not configured");return }
 	writeJSON(w,http.StatusOK,s.gatewayControl.Status())
+}
+func (s *Server) gatewayTunnels(w http.ResponseWriter,r *http.Request) {
+	if s.gatewayControl==nil { writeError(w,http.StatusServiceUnavailable,"gateway controls are not configured");return }
+	tunnels:=s.gatewayControl.ActiveTunnels()
+	if tunnels==nil { tunnels=make([]socks5.ActiveTunnel,0) }
+	writeJSON(w,http.StatusOK,map[string]any{"count":len(tunnels),"tunnels":tunnels})
 }
 func (s *Server) pauseGateway(w http.ResponseWriter,r *http.Request) {
 	if s.gatewayControl==nil { writeError(w,http.StatusServiceUnavailable,"gateway controls are not configured");return }
