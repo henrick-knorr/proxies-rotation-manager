@@ -38,7 +38,7 @@ Exit criteria: a client reaches a real target through a configured upstream usin
 - [x] URI-based bulk import preview API with row-level validation, duplicate detection, and secret-safe output.
 - [x] Atomic bulk import commit for URI lines with duplicate rejection and all-or-nothing persistence.
 - [x] One-time preview-token binding with expiry and group ownership.
-- [ ] Row selection, CSV parsing, and update-existing reconciliation.
+- [x] Row selection, CSV parsing, and explicit update-existing reconciliation with preview-bound atomic mixed create/update commits.
 - Encrypt upstream secrets and hash inbound secrets.
 - Persist groups, credentials, upstreams, and group policies.
 - Add backup/restore documentation and persistence tests.
@@ -66,7 +66,7 @@ Exit criteria: strategy behavior is deterministic in tests; real connections rot
 - [x] Proxy listing, enable/disable, one-time connectivity test, add proxy, and bulk import preview/commit UI.
 - [x] Proxy edit/delete UI for endpoint URI, enabled state, weight, connection cap, tags, provider, region, and notes.
 - [x] Browser-side CSV parsing for URI-column or protocol/host/port CSV, selectable valid-row preview, and selected-row token-bound atomic commit.
-- [ ] Update-existing reconciliation.
+- [x] Explicit update-existing reconciliation: opt-in preview identifies the matched proxy; commit replaces endpoint credentials atomically while preserving operational settings.
 - [x] Per-group rotation and health policy editor with strategy selection, bounded numeric inputs, persisted API update, and runtime policy hook.
 - [x] Per-group proxy health and credential count summary API.
 - [x] Persisted per-proxy health detail API with redacted diagnostics.
