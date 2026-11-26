@@ -66,7 +66,6 @@ The implemented preview accepts up to 500 URI lines (`socks5://`, `http://`, `ht
 
 ### Policies, health, and operations
 - GET /api/v1/groups/{groupID}/stats (implemented: group status, proxy enabled/disabled and health counts, credential enabled/disabled counts)
-- GET /api/v1/groups/{groupID}/stats (implemented per-group proxy health and credential counts)
 - GET /api/v1/groups/{groupID}/policy
 - PUT /api/v1/groups/{groupID}/policy
 - GET /api/v1/groups/{groupID}/health
