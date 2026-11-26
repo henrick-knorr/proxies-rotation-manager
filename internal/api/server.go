@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/security"
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/socks5"
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/storage"
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/upstream"
 )
@@ -65,6 +66,7 @@ type Server struct {
 	importPreviews map[string]importPreview
 	proxyTester interface { ProbeEgress(context.Context, upstream.Proxy, string) upstream.ProbeResult }
 	probeTarget string
+	gatewayControl interface { Status() socks5.GatewayStatus; Pause() socks5.GatewayStatus; Resume() socks5.GatewayStatus; Drain(context.Context) (socks5.GatewayStatus,error) }
 }
 
 func NewServer(store *storage.Store,adminToken string)(*Server,error) {
@@ -72,6 +74,8 @@ func NewServer(store *storage.Store,adminToken string)(*Server,error) {
 	if len(adminToken)<32{return nil,errors.New("admin API token must contain at least 32 characters")}
 	return &Server{store:store,adminToken:adminToken,importPreviews:make(map[string]importPreview)},nil
 }
+
+func (s *Server) SetGatewayControl(control interface { Status() socks5.GatewayStatus; Pause() socks5.GatewayStatus; Resume() socks5.GatewayStatus; Drain(context.Context) (socks5.GatewayStatus,error) }) { s.gatewayControl = control }
 
 func (s *Server) SetPolicyUpdatedHook(hook func(context.Context,string)error) { s.policyUpdated=hook }
 
@@ -106,6 +110,10 @@ func (s *Server) Handler()http.Handler {
 	mux.Handle("GET /api/v1/groups/{id}/policy",s.protect(http.HandlerFunc(s.getPolicy)))
 	mux.Handle("PUT /api/v1/groups/{id}/policy",s.protect(http.HandlerFunc(s.updatePolicy)))
 	mux.Handle("GET /api/v1/audit", s.protect(http.HandlerFunc(s.listAuditEvents)))
+	mux.Handle("GET /api/v1/gateway/status",s.protect(http.HandlerFunc(s.gatewayStatus)))
+	mux.Handle("POST /api/v1/gateway/pause",s.protect(http.HandlerFunc(s.pauseGateway)))
+	mux.Handle("POST /api/v1/gateway/resume",s.protect(http.HandlerFunc(s.resumeGateway)))
+	mux.Handle("POST /api/v1/gateway/drain",s.protect(http.HandlerFunc(s.drainGateway)))
 	return securityHeaders(s.auditMutations(mux))
 }
 
@@ -733,4 +741,44 @@ func (s *Server) listAuditEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"events":events})
+}
+
+func (s *Server) gatewayStatus(w http.ResponseWriter,r *http.Request) {
+	if s.gatewayControl==nil { writeError(w,http.StatusServiceUnavailable,"gateway controls are not configured");return }
+	writeJSON(w,http.StatusOK,s.gatewayControl.Status())
+}
+func (s *Server) pauseGateway(w http.ResponseWriter,r *http.Request) {
+	if s.gatewayControl==nil { writeError(w,http.StatusServiceUnavailable,"gateway controls are not configured");return }
+	writeJSON(w,http.StatusOK,s.gatewayControl.Pause())
+}
+func (s *Server) resumeGateway(w http.ResponseWriter,r *http.Request) {
+	if s.gatewayControl==nil { writeError(w,http.StatusServiceUnavailable,"gateway controls are not configured");return }
+	writeJSON(w,http.StatusOK,s.gatewayControl.Resume())
+}
+func (s *Server) drainGateway(w http.ResponseWriter,r *http.Request) {
+	if s.gatewayControl==nil { writeError(w,http.StatusServiceUnavailable,"gateway controls are not configured");return }
+	var request struct { TimeoutSeconds int `json:"timeout_seconds"` }
+	if r.Body!=nil {
+		r.Body=http.MaxBytesReader(w,r.Body,1<<20)
+		defer r.Body.Close()
+		data,err:=io.ReadAll(r.Body)
+		if err!=nil { writeError(w,http.StatusBadRequest,"invalid JSON request");return }
+		if len(strings.TrimSpace(string(data)))>0 {
+			decoder:=json.NewDecoder(strings.NewReader(string(data)))
+			decoder.DisallowUnknownFields()
+			if err:=decoder.Decode(&request);err!=nil { writeError(w,http.StatusBadRequest,"invalid JSON request");return }
+			if decoder.Decode(&struct{}{})!=io.EOF { writeError(w,http.StatusBadRequest,"request must contain one JSON value");return }
+		}
+	}
+	timeout:=request.TimeoutSeconds
+	if timeout==0 { timeout=30 }
+	if timeout<1 || timeout>300 { writeError(w,http.StatusBadRequest,"timeout_seconds must be between 1 and 300");return }
+	ctx,cancel:=context.WithTimeout(r.Context(),time.Duration(timeout)*time.Second)
+	defer cancel()
+	status,err:=s.gatewayControl.Drain(ctx)
+	if err!=nil {
+		writeJSON(w,http.StatusGatewayTimeout,map[string]any{"error":"drain timed out; remaining client sockets were closed","paused":status.Paused,"active_connections":status.ActiveConnections})
+		return
+	}
+	writeJSON(w,http.StatusOK,status)
 }
