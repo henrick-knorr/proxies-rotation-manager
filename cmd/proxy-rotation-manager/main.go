@@ -1,0 +1,167 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/api"
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/auth"
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/health"
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/limits"
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/rotation"
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/security"
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/socks5"
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/storage"
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/upstream"
+)
+
+func main() {
+	if err:=run();err!=nil {
+		slog.Error("service stopped", "error",err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	databasePath:=env("DATABASE_PATH","/data/proxies.db")
+	if databasePath!=":memory:" {
+		if err:=os.MkdirAll(filepath.Dir(databasePath),0700);err!=nil{return fmt.Errorf("create data directory: %w",err)}
+	}
+	adminToken:=os.Getenv("ADMIN_API_TOKEN")
+	if len(adminToken)<32{return errors.New("ADMIN_API_TOKEN is required and must contain at least 32 characters")}
+	healthTarget:=strings.TrimSpace(os.Getenv("HEALTH_PROBE_TARGET"))
+	if healthTarget==""{return errors.New("HEALTH_PROBE_TARGET is required; configure an explicit safe host:port for upstream egress checks")}
+
+	key,err:=security.LoadEncryptionKey(os.Getenv("ENCRYPTION_KEY"),os.Getenv("ENCRYPTION_KEY_FILE"))
+	if err!=nil{return err}
+	secretBox,err:=security.NewSecretBox(key)
+	clear(key)
+	if err!=nil{return err}
+
+	ctx,stop:=signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM)
+	defer stop()
+
+	store,err:=storage.Open(ctx,databasePath)
+	if err!=nil{return err}
+	defer store.Close()
+	store.SetSecretBox(secretBox)
+
+	monitor:=health.NewMonitor()
+	selector:=rotation.NewSelector(store)
+	limiter:=limits.NewGroupLimiter(envInt("MAX_ACTIVE_CONNECTIONS",10000))
+	groups,err:=store.ListGroups(ctx)
+	if err!=nil{return err}
+	for _,group:=range groups {
+		if err:=selector.SetPolicy(group.ID,rotation.Policy{
+			Strategy:rotation.Strategy(group.RotationStrategy),
+			StickyTTL:group.StickyTTL,
+			LeastUsedWindow:group.LeastUsedWindow,
+		});err!=nil{return fmt.Errorf("load policy for group %s: %w",group.ID,err)}
+		if err:=monitor.ConfigureGroup(group.ID,health.Config{
+			CheckInterval:group.HealthInterval,
+			FailureThreshold:group.FailureThreshold,
+			RecoveryCooldown:group.RecoveryCooldown,
+			RecoverySuccesses:group.RecoverySuccesses,
+		});err!=nil{return err}
+		if err:=limiter.SetGroupLimit(group.ID,group.MaxConnections);err!=nil{return err}
+		snapshots,err:=store.LoadGroupHealth(ctx,group.ID)
+		if err!=nil{return err}
+		for _,snapshot:=range snapshots {
+			if err:=monitor.Restore(snapshot);err!=nil{return err}
+		}
+	}
+
+	observer:=&health.Observer{Monitor:monitor,Persistence:store}
+	outbound:=&upstream.Dialer{
+		Selector:selector,
+		ConnectTimeout:10*time.Second,
+		MaxAttempts:3,
+		Observer:observer,
+		Tracker:selector,
+		AttemptsForGroup:func(callCtx context.Context,groupID string)int{
+			group,err:=store.GetGroup(callCtx,groupID);if err!=nil{return 3};return group.MaxAttempts
+		},
+		ConnectTimeoutForGroup:func(callCtx context.Context,groupID string)time.Duration{
+			group,err:=store.GetGroup(callCtx,groupID);if err!=nil{return 10*time.Second};return group.ConnectTimeout
+		},
+	}
+
+	healthWorker:=&health.Worker{
+		Groups:store,Proxies:store,Prober:outbound,Monitor:monitor,
+		Persistence:store,Target:healthTarget,Concurrency:envInt("HEALTH_PROBE_CONCURRENCY",8),
+	}
+	go func(){
+		if err:=healthWorker.Run(ctx);err!=nil&&ctx.Err()==nil{slog.Error("health worker stopped","error",err);stop()}
+	}()
+
+	gateway:=&socks5.Server{
+		Authenticator:&auth.Authenticator{Repository:auth.SQLiteCredentialRepository{Store:store}},
+		Dialer:outbound,Limiter:limiter,
+		HandshakeTimeout:10*time.Second,RelayTimeout:envDuration("RELAY_IDLE_TIMEOUT",5*time.Minute),
+	}
+	socksAddress:=env("SOCKS5_LISTEN_ADDR",":1080")
+	socksListener,err:=net.Listen("tcp",socksAddress)
+	if err!=nil{return fmt.Errorf("listen for SOCKS5 on %s: %w",socksAddress,err)}
+
+	apiServer,err:=api.NewServer(store,adminToken)
+	if err!=nil{_ = socksListener.Close();return err}
+	httpAddress:=env("HTTP_LISTEN_ADDR",":8080")
+	httpServer:=&http.Server{
+		Addr:httpAddress,Handler:apiServer.Handler(),
+		ReadHeaderTimeout:5*time.Second,ReadTimeout:15*time.Second,
+		WriteTimeout:30*time.Second,IdleTimeout:60*time.Second,
+	}
+	errs:=make(chan error,2)
+	go func(){errs<-gateway.Serve(ctx,socksListener)}()
+	go func(){
+		err:=httpServer.ListenAndServe()
+		if errors.Is(err,http.ErrServerClosed){err=nil}
+		errs<-err
+	}()
+
+	slog.Info("proxy rotation manager started","socks5",socksAddress,"http",httpAddress,"database",databasePath)
+	select {
+	case <-ctx.Done():
+	case err:=<-errs:
+		if err!=nil{slog.Error("listener stopped","error",err)}
+		stop()
+	}
+	shutdownCtx,cancel:=context.WithTimeout(context.Background(),10*time.Second)
+	defer cancel()
+	_ = httpServer.Shutdown(shutdownCtx)
+	_ = socksListener.Close()
+	return nil
+}
+
+func env(key,fallback string)string {
+	value:=strings.TrimSpace(os.Getenv(key))
+	if value==""{return fallback}
+	return value
+}
+
+func envInt(key string,fallback int)int {
+	value:=strings.TrimSpace(os.Getenv(key))
+	if value==""{return fallback}
+	n,err:=strconv.Atoi(value)
+	if err!=nil||n<0{return fallback}
+	return n
+}
+
+func envDuration(key string,fallback time.Duration)time.Duration {
+	value:=strings.TrimSpace(os.Getenv(key))
+	if value==""{return fallback}
+	d,err:=time.ParseDuration(value)
+	if err!=nil||d<0{return fallback}
+	return d
+}
