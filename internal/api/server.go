@@ -90,6 +90,7 @@ func (s *Server) Handler()http.Handler {
 	mux.Handle("PATCH /api/v1/proxies/{id}",s.protect(http.HandlerFunc(s.updateProxy)))
 	mux.Handle("DELETE /api/v1/proxies/{id}",s.protect(http.HandlerFunc(s.deleteProxy)))
 	mux.Handle("GET /api/v1/groups/{id}/stats",s.protect(http.HandlerFunc(s.groupStats)))
+	mux.Handle("GET /api/v1/groups/{id}/health",s.protect(http.HandlerFunc(s.groupHealth)))
 	mux.Handle("PUT /api/v1/groups/{id}/policy",s.protect(http.HandlerFunc(s.updatePolicy)))
 	return securityHeaders(mux)
 }
@@ -381,6 +382,34 @@ func (s *Server) groupStats(w http.ResponseWriter,r *http.Request) {
 		if credential.Enabled {stats["credentials_enabled"]=stats["credentials_enabled"].(int)+1} else {stats["credentials_disabled"]=stats["credentials_disabled"].(int)+1}
 	}
 	writeJSON(w,http.StatusOK,stats)
+}
+
+func (s *Server) groupHealth(w http.ResponseWriter,r *http.Request) {
+	groupID:=r.PathValue("id")
+	if _,err:=s.store.GetGroup(r.Context(),groupID);err!=nil{writeError(w,http.StatusNotFound,"group not found");return}
+	snapshots,err:=s.store.LoadGroupHealth(r.Context(),groupID)
+	if err!=nil{writeError(w,http.StatusInternalServerError,"could not load group health");return}
+	type healthResponse struct {
+		ProxyID string `json:"proxy_id"`
+		State string `json:"state"`
+		ConsecutiveFailures int `json:"consecutive_failures"`
+		ConsecutiveSuccesses int `json:"consecutive_successes"`
+		LastCheck time.Time `json:"last_check,omitempty"`
+		LastSuccess time.Time `json:"last_success,omitempty"`
+		CooldownUntil time.Time `json:"cooldown_until,omitempty"`
+		FailureCategory string `json:"failure_category,omitempty"`
+		Diagnostic string `json:"diagnostic,omitempty"`
+	}
+	result:=make([]healthResponse,0,len(snapshots))
+	for _,item:=range snapshots {
+		result=append(result,healthResponse{
+			ProxyID:item.ProxyID,State:string(item.State),
+			ConsecutiveFailures:item.ConsecutiveFailures,ConsecutiveSuccesses:item.ConsecutiveSuccesses,
+			LastCheck:item.LastCheck,LastSuccess:item.LastSuccess,CooldownUntil:item.CooldownUntil,
+			FailureCategory:item.FailureCategory,Diagnostic:item.Diagnostic,
+		})
+	}
+	writeJSON(w,http.StatusOK,map[string]any{"group_id":groupID,"proxies":result})
 }
 
 func (s *Server) updatePolicy(w http.ResponseWriter,r *http.Request) {
