@@ -105,7 +105,7 @@ Also test bad inbound credentials, disabled credentials, disabled groups, empty 
 ## Known gaps before production release
 
 - Embedded dashboard covers group and credential lifecycle, policy editing, proxy CRUD/import/test, health/usage, audit, gateway controls, and secret-redacted diagnostic download. Active-tunnel inventory/latency charts and richer failover attribution remain outstanding.
-- CSV parsing, row selection, and update-existing import reconciliation are not implemented.
+- Update-existing import reconciliation is not implemented. The dashboard parses URI-column or protocol/host/port CSV and supports selecting valid, non-duplicate rows before atomic commit.
 - No complete active-tunnel/failover event/latency/per-proxy usage dashboard.
 - No subscription source manager or OmniRoute guided setup; these remain optional extensions.
 - Global pause/resume/status and bounded drain controls are implemented. Drain is global to the single gateway process; successful drain leaves admission paused, while timeout closes remaining sockets. Per-group pause is not implemented.
@@ -140,7 +140,7 @@ All endpoints require the management bearer token.
 - `POST /api/v1/gateway/resume`: re-enables admission.
 - `POST /api/v1/gateway/drain`: pauses admission and waits for existing client sockets to close. An optional body `{"timeout_seconds":20}` is accepted from 1–20 seconds (default 20). On timeout remaining client sockets are force-closed; the gateway remains paused. On successful drain it also remains paused until explicitly resumed.
 - Controls are global to this single gateway process, not per group. Validate in staging/maintenance windows; do not use pause or drain casually on a live customer endpoint.
-\n\n## Embedded dashboard smoke tests\n\n- Open `http://127.0.0.1:8080/`; confirm the dashboard shell and token-entry screen load.\n- Enter `ADMIN_API_TOKEN`; confirm group list, proxy pool, usage, health, audit, and gateway status load from live API responses.\n- Create and disable/enable a group. Add one proxy and run the operator connectivity test.\n- Preview a multi-line import, verify counts, then commit; confirm the pool refreshes and the preview token cannot be replayed.
+\n\n## Embedded dashboard smoke tests\n\n- Open `http://127.0.0.1:8080/`; confirm the dashboard shell and token-entry screen load.\n- Enter `ADMIN_API_TOKEN`; confirm group list, proxy pool, usage, health, audit, and gateway status load from live API responses.\n- Create and disable/enable a group. Add one proxy and run the operator connectivity test.\n- Preview a multi-line import, verify counts, then commit; confirm the pool refreshes and the preview token cannot be replayed.\n- Import a CSV with a header row and quoted fields, select only a subset of valid rows, commit, and confirm only selected rows were inserted.
 - Create an inbound credential, copy its one-time password, rotate it, verify the old password fails, then enable/disable and revoke the credential.
 - Edit each supported group policy value, save, read it back through the API, and verify runtime strategy/health/connection-limit behavior changes.
 - Edit a proxy endpoint/credentials, weight, connection cap, tags, and metadata; verify omitted fields are preserved and secrets never appear in list responses. Delete a disposable proxy and confirm it is removed.
