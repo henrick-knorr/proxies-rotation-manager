@@ -721,19 +721,21 @@ func (s *Server) groupUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := eventRows.Err(); err != nil { _ = eventRows.Close(); writeError(w, http.StatusInternalServerError, "could not read recent proxy events"); return }
 	_ = eventRows.Close()
-	var failoverChains int64
+	var failoverChains, recoveredFailoverChains int64
 	if err := s.store.DB().QueryRowContext(r.Context(), `
-		SELECT COUNT(*) FROM (
-			SELECT attempt_chain_id FROM proxy_selection_events
+		SELECT COUNT(*), COALESCE(SUM(recovered),0) FROM (
+			SELECT attempt_chain_id,
+				MAX(CASE WHEN result='connected' THEN 1 ELSE 0 END) AS recovered
+			FROM proxy_selection_events
 			WHERE group_id=? AND selected_at>=? AND attempt_chain_id<>''
 			GROUP BY attempt_chain_id HAVING MAX(attempt_number)>1
-		)`, groupID, since).Scan(&failoverChains); err != nil {
+		)`, groupID, since).Scan(&failoverChains, &recoveredFailoverChains); err != nil {
 		writeError(w, http.StatusInternalServerError, "could not summarize failover chains")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"group_id": groupID, "window_hours": hours, "latency_sample_cap": 10000,
-		"failover_chains": failoverChains, "proxies": usage, "recent_events": events,
+		"failover_chains": failoverChains, "recovered_failover_chains": recoveredFailoverChains, "proxies": usage, "recent_events": events,
 	})
 }
 
