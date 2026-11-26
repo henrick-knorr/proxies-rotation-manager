@@ -12,7 +12,7 @@ Planning baseline: 2026-11-26
 - [x] Define data entities, management API, import workflow, and persistence direction.
 - [x] Define security, deployment, observability, and backup requirements.
 - [x] Record proposed implementation stack and first-release scope.
-- [ ] Product owner confirms or changes proposed stack/scope.
+- [x] Product owner confirms the proposed Go + React/TypeScript + SQLite baseline and first-release planning direction.
 
 Exit criteria: specification and scope are agreed before runtime implementation begins.
 
