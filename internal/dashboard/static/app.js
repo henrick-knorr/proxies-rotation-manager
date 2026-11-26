@@ -53,7 +53,7 @@
       $("login").hidden = true; $("app").hidden = false;
       renderGroups();
       if (!state.selected || !state.groups.some(g => g.id === state.selected)) state.selected = state.groups[0]?.id || "";
-      await Promise.all([loadGateway(), loadAudit()]);
+      await Promise.all([loadGateway(), loadAudit(), loadTunnels()]);
       if (state.selected) await loadGroup();
       else { $("group-title").textContent = "No groups yet"; $("group-summary").textContent = "Create a group to begin adding upstream proxies."; $("proxy-rows").innerHTML = '<tr><td colspan="6" class="muted">No groups configured.</td></tr>'; }
       renderOverview();
@@ -108,6 +108,11 @@
   const loadUsage = async () => { if(!state.selected)return; const r=await api("/api/v1/groups/"+state.selected+"/usage?hours=24"); $("usage").innerHTML='<div class="mini-list">'+r.proxies.map(p=>'<div class="mini-row"><span>'+esc(p.host)+':'+esc(p.port)+'</span><span>'+p.connected+' ok / '+p.failed+' failed</span></div>').join("")+'</div>' || '<p class="muted">No usage recorded.</p>'; };
   const loadHealth = async () => { if(!state.selected)return; const r=await api("/api/v1/groups/"+state.selected+"/health"); $("health").innerHTML='<div class="mini-list">'+r.proxies.map(p=>'<div class="mini-row"><span>'+esc(p.proxy_id.slice(0,8))+' · '+esc(p.state)+'</span><span>'+esc(p.failure_category||"—")+'</span></div>').join("")+'</div>' || '<p class="muted">No health records.</p>'; };
   const loadGateway = async () => { const r=await api("/api/v1/gateway/status"); $("gateway-pill").textContent=r.paused?"Gateway paused":"Gateway accepting"; $("gateway-pill").className="pill "+(r.paused?"warn":"ok"); $("gateway-detail").textContent=(r.paused?"Admission is paused. ":"New sessions are accepted. ")+r.active_connections+" active client connections."; };
+  const loadTunnels = async () => {
+    const result = await api("/api/v1/gateway/tunnels");
+    $("tunnel-summary").textContent = result.count+" established CONNECT tunnel"+(result.count===1?"":"s")+" · refreshes every 15 seconds";
+    $("tunnel-rows").innerHTML = result.tunnels.length ? result.tunnels.map(t=>'<tr><td><code>'+esc(t.group_id.slice(0,8))+'</code></td><td>'+esc(t.client_address||"—")+'</td><td>'+esc(t.destination)+'</td><td>'+esc(t.upstream_address||"—")+'</td><td>'+fmt(t.connected_at)+'</td><td>'+Math.floor(t.duration_seconds)+'s</td></tr>').join("") : '<tr><td colspan="6" class="muted">No established tunnels.</td></tr>';
+  };
   const loadAudit = async () => { const r=await api("/api/v1/audit?limit=12"); $("audit").innerHTML='<div class="mini-list">'+r.events.map(e=>'<div class="mini-row"><span>'+esc(e.action)+' · '+esc(e.target_id)+'</span><span>'+fmt(e.occurred_at)+' · '+esc(e.summary?.http_status ?? "—")+'</span></div>').join("")+'</div>' || '<p class="muted">No audit events yet.</p>'; };
   $("login-form").onsubmit = async e => { e.preventDefault(); state.token=$("token").value.trim(); try { await api("/api/v1/groups"); sessionStorage.setItem("prm_admin_token",state.token); $("login-error").textContent=""; await load(); } catch(err){$("login-error").textContent=err.message;} };
   $("refresh").onclick = load;
@@ -118,10 +123,11 @@
   $("new-credential").onclick=createCredential;
   $("edit-policy").onclick=editPolicy;
   $("toggle-group").onclick = async()=>{const g=state.groups.find(x=>x.id===state.selected);await api("/api/v1/groups/"+g.id,{method:"PATCH",body:JSON.stringify({enabled:!g.enabled})});notify("Group status updated.");await load();};
-  $("load-usage").onclick=loadUsage;$("load-health").onclick=loadHealth;$("load-audit").onclick=loadAudit;
+  $("load-usage").onclick=loadUsage;$("load-health").onclick=loadHealth;$("load-audit").onclick=loadAudit;$("load-tunnels").onclick=()=>loadTunnels().catch(e=>notify(e.message,true));
   $("pause").onclick=async()=>{await api("/api/v1/gateway/pause",{method:"POST",body:"{}"});await loadGateway();notify("Gateway paused; existing tunnels remain connected.");};
   $("resume").onclick=async()=>{await api("/api/v1/gateway/resume",{method:"POST",body:"{}"});await loadGateway();notify("Gateway resumed.");};
   $("drain").onclick=async()=>{if(!confirm("Pause new sessions and close remaining client sockets after up to 20 seconds?"))return;try{await api("/api/v1/gateway/drain",{method:"POST",body:JSON.stringify({timeout_seconds:20})});notify("Gateway drained and remains paused.");}catch(e){notify(e.message,true);}await loadGateway();};
   $("modal").addEventListener("close",()=>{$("modal-submit").disabled=false;});
+  setInterval(()=>{if(state.token&&!document.hidden&&!$("app").hidden)loadTunnels().catch(()=>{});},15000);
   if(state.token){$("token").value=state.token;load();}
 })();
