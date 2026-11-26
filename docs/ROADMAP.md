@@ -63,7 +63,8 @@ Exit criteria: strategy behavior is deterministic in tests; real connections rot
 - [x] Group listing/creation and enable/disable controls.
 - [x] Credential management UI: create, one-time generated/custom secret display, rotate, enable/disable, and revoke.
 - [x] Proxy listing, enable/disable, one-time connectivity test, add proxy, and bulk import preview/commit UI.
-- [ ] Proxy edit/delete UI, CSV parsing, row selection, and update-existing reconciliation.
+- [x] Proxy edit/delete UI for endpoint URI, enabled state, weight, connection cap, tags, provider, region, and notes.
+- [ ] CSV parsing, row selection, and update-existing reconciliation.
 - [x] Per-group rotation and health policy editor with strategy selection, bounded numeric inputs, persisted API update, and runtime policy hook.
 - [x] Per-group proxy health and credential count summary API.
 - [x] Persisted per-proxy health detail API with redacted diagnostics.
