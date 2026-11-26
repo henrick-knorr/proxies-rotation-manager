@@ -70,6 +70,7 @@ type ProxySummary struct {
 	Username string
 	Enabled bool
 	Weight int
+	MaxConnections int
 	HealthState string
 	ActiveConnections int
 }
@@ -84,6 +85,7 @@ type ProxyRecord struct {
 	Password string
 	Enabled bool
 	Weight int
+	MaxConnections int
 	TagsJSON string
 	Provider string
 	Region string
@@ -173,6 +175,7 @@ func (s *Store) CreateProxy(ctx context.Context,p ProxyRecord)(string,error) {
 	p.Protocol=strings.ToLower(p.Protocol)
 	if p.Protocol!="socks5"&&p.Protocol!="http"&&p.Protocol!="https"{return "",upstream.ErrUnsupportedScheme}
 	if p.Weight<0||p.Weight>1000000{return "",errors.New("proxy weight is outside allowed range")}
+	if p.MaxConnections<0||p.MaxConnections>1000000{return "",errors.New("proxy connection limit is outside allowed range")}
 	var encrypted []byte
 	var err error
 	if p.Password!=""{
@@ -191,8 +194,8 @@ func (s *Store) CreateProxy(ctx context.Context,p ProxyRecord)(string,error) {
 	tx,err:=s.db.BeginTx(ctx,nil)
 	if err!=nil{return "",err}
 	defer tx.Rollback()
-	_,err=tx.ExecContext(ctx,"INSERT INTO upstream_proxies(id,group_id,protocol,host,port,auth_username,auth_password_ciphertext,enabled,weight,tags_json,provider,region,notes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-		id,p.GroupID,p.Protocol,p.Host,int(p.Port),p.Username,encrypted,boolInt(p.Enabled),p.Weight,p.TagsJSON,p.Provider,p.Region,p.Notes,now,now)
+	_,err=tx.ExecContext(ctx,"INSERT INTO upstream_proxies(id,group_id,protocol,host,port,auth_username,auth_password_ciphertext,enabled,weight,max_connections,tags_json,provider,region,notes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+		id,p.GroupID,p.Protocol,p.Host,int(p.Port),p.Username,encrypted,boolInt(p.Enabled),p.Weight,p.MaxConnections,p.TagsJSON,p.Provider,p.Region,p.Notes,now,now)
 	if err!=nil{return "",fmt.Errorf("create upstream proxy: %w",err)}
 	if _,err=tx.ExecContext(ctx,"INSERT INTO proxy_health(proxy_id,state) VALUES(?, 'unknown')",id);err!=nil{return "",err}
 	if err=tx.Commit();err!=nil{return "",err}
@@ -204,20 +207,21 @@ func (s *Store) ListGroupProxies(ctx context.Context,groupID string,window time.
 	if groupID==""{return nil,errors.New("group ID is required")}
 	if window<=0{window=15*time.Minute}
 	cutoff:=time.Now().Add(-window).UTC().Format(time.RFC3339Nano)
-	rows,err:=s.db.QueryContext(ctx,"SELECT p.id,p.group_id,p.protocol,p.host,p.port,p.auth_username,p.auth_password_ciphertext,p.enabled,p.weight,COALESCE(h.state,'unknown'),(SELECT COUNT(*) FROM proxy_selection_events e WHERE e.group_id=p.group_id AND e.proxy_id=p.id AND e.selected_at>=?) FROM upstream_proxies p JOIN groups g ON g.id=p.group_id LEFT JOIN proxy_health h ON h.proxy_id=p.id WHERE p.group_id=? AND g.enabled=1 ORDER BY p.id",cutoff,groupID)
+	rows,err:=s.db.QueryContext(ctx,"SELECT p.id,p.group_id,p.protocol,p.host,p.port,p.auth_username,p.auth_password_ciphertext,p.enabled,p.weight,p.max_connections,COALESCE(h.state,'unknown'),(SELECT COUNT(*) FROM proxy_selection_events e WHERE e.group_id=p.group_id AND e.proxy_id=p.id AND e.selected_at>=?) FROM upstream_proxies p JOIN groups g ON g.id=p.group_id LEFT JOIN proxy_health h ON h.proxy_id=p.id WHERE p.group_id=? AND g.enabled=1 ORDER BY p.id",cutoff,groupID)
 	if err!=nil{return nil,err}
 	defer rows.Close()
 	out:=make([]upstream.Proxy,0)
 	for rows.Next(){
 		var p upstream.Proxy
-		var port,enabled,weight int
+		var port,enabled,weight,maxConnections int
 		var encrypted []byte
 		var healthState string
 		var selections int64
-		if err:=rows.Scan(&p.ID,&p.GroupID,&p.Protocol,&p.Host,&port,&p.Username,&encrypted,&enabled,&weight,&healthState,&selections);err!=nil{return nil,err}
+		if err:=rows.Scan(&p.ID,&p.GroupID,&p.Protocol,&p.Host,&port,&p.Username,&encrypted,&enabled,&weight,&maxConnections,&healthState,&selections);err!=nil{return nil,err}
 		p.Port=uint16(port)
 		p.Enabled=enabled==1
 		p.Weight=weight
+		p.MaxConnections=maxConnections
 		p.SelectionsInWindow=selections
 		p.Healthy=healthState=="healthy"||healthState=="degraded"
 		p.Quarantined=healthState=="quarantined"||healthState=="unhealthy"
@@ -298,14 +302,14 @@ func (s *Store) DeleteCredential(ctx context.Context,id string)error {
 }
 
 func (s *Store) ListGroupProxiesSummary(ctx context.Context,groupID string)([]ProxySummary,error) {
-	rows,err:=s.db.QueryContext(ctx,"SELECT p.id,p.group_id,p.protocol,p.host,p.port,p.auth_username,p.enabled,p.weight,COALESCE(h.state,'unknown') FROM upstream_proxies p LEFT JOIN proxy_health h ON h.proxy_id=p.id WHERE p.group_id=? ORDER BY p.id",groupID)
+	rows,err:=s.db.QueryContext(ctx,"SELECT p.id,p.group_id,p.protocol,p.host,p.port,p.auth_username,p.enabled,p.weight,p.max_connections,COALESCE(h.state,'unknown') FROM upstream_proxies p LEFT JOIN proxy_health h ON h.proxy_id=p.id WHERE p.group_id=? ORDER BY p.id",groupID)
 	if err!=nil{return nil,err}
 	defer rows.Close()
 	out:=make([]ProxySummary,0)
 	for rows.Next(){
 		var p ProxySummary
 		var port,enabled int
-		if err:=rows.Scan(&p.ID,&p.GroupID,&p.Protocol,&p.Host,&port,&p.Username,&enabled,&p.Weight,&p.HealthState);err!=nil{return nil,err}
+		if err:=rows.Scan(&p.ID,&p.GroupID,&p.Protocol,&p.Host,&port,&p.Username,&enabled,&p.Weight,&p.MaxConnections,&p.HealthState);err!=nil{return nil,err}
 		p.Port=uint16(port);p.Enabled=enabled==1
 		out=append(out,p)
 	}
