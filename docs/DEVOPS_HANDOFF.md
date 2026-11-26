@@ -67,8 +67,10 @@ All management requests require `Authorization: Bearer $ADMIN_API_TOKEN`.
 7. Preview a batch with `POST /api/v1/groups/{id}/proxies/import/preview`. Confirm invalid rows and duplicates are reported without returning usernames or proxy passwords.
 8. Copy the returned `preview_token`; commit it using `POST /api/v1/groups/{id}/proxies/import` with body `{"preview_token":"..."}`. Confirm the token cannot be reused and a token from another group is rejected.
 9. Update a group policy with `PUT /api/v1/groups/{id}/policy`; read it back and confirm the runtime hook applies it.
-10. Test a proxy with `POST /api/v1/proxies/{proxyID}/test`. This performs a real upstream protocol handshake and CONNECT to the configured `HEALTH_PROBE_TARGET`; verify success/failure and latency are returned without credentials.
-11. Verify group isolation by creating a second group and credential. A credential from group A must never select group B's upstream.
+10. Read per-proxy usage with `GET /api/v1/groups/{id}/usage?hours=24`; confirm attempt/success/failure counts and recent events match the smoke-test sequence.
+11. Read the management audit log with `GET /api/v1/audit?limit=100`; confirm successful mutations are recorded and no request bodies, proxy URIs, usernames, or passwords appear.
+12. Test a proxy with `POST /api/v1/proxies/{proxyID}/test`. This performs a real upstream protocol handshake and CONNECT to the configured `HEALTH_PROBE_TARGET`; verify success/failure and latency are returned without credentials.
+13. Verify group isolation by creating a second group and credential. A credential from group A must never select group B's upstream.
 
 The import preview token is group-bound, one-time, expires after 10 minutes, and is held in memory. A process restart invalidates outstanding preview tokens. The commit transaction rechecks duplicates to prevent stale-preview races and rejects the complete batch rather than partially inserting it.
 
@@ -119,3 +121,10 @@ Do not mark this checkpoint production-ready until:
 - Two-group isolation, proxy failover, health recovery, and connection limits pass.
 - No credentials or encrypted secret material appear in logs, API list/detail responses, or diagnostics.
 - SIGTERM shutdown and restart behavior are documented and verified.
+
+
+## Additional operations APIs added at the current checkpoint
+
+- `GET /api/v1/groups/{id}/usage?hours=24`: per-proxy connection-establishment attempt, connected, and failed counts for 1–720 hours; includes at most the latest 100 group-scoped selection events. This is not byte-level traffic accounting and does not measure established tunnel duration.
+- `GET /api/v1/audit?limit=100`: latest successful management mutations, capped at 500. Audit records contain method, resource identifier, timestamp, and HTTP status only. Request bodies and proxy credentials are deliberately not recorded.
+- Audit writes are best-effort after successful mutations; audit persistence failure does not roll back an already-completed management operation. DevOps should verify database permissions and inspect audit continuity during restart/backup tests.
