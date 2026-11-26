@@ -102,6 +102,7 @@ type Dialer struct {
 	AttemptsForGroup func(ctx context.Context,groupID string) int
 	ConnectTimeoutForGroup func(ctx context.Context,groupID string) time.Duration
 	Observer AttemptObserver
+	MetricsObserver AttemptMetricsObserver
 	Tracker ConnectionTracker
 }
 
@@ -145,7 +146,11 @@ func (d *Dialer) DialContext(ctx context.Context, groupID, network, address stri
 		attemptStarted := time.Now()
 		conn, dialErr := attemptDialer.dialSelected(attemptCtx, p, address)
 		attemptDuration := time.Since(attemptStarted)
-		if metrics, ok := d.Observer.(AttemptMetricsObserver); ok {
+		metrics := d.MetricsObserver
+		if metrics == nil {
+			metrics, _ = d.Observer.(AttemptMetricsObserver)
+		}
+		if metrics != nil {
 			result, category := "connected", ""
 			if dialErr != nil {
 				result = "failed"
