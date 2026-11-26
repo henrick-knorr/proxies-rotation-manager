@@ -77,7 +77,8 @@ Exit criteria: strategy behavior is deterministic in tests; real connections rot
 - [x] Per-proxy usage API with bounded-window attempt/success/failure totals and latest 100 events.
 - [x] Secret-safe management mutation audit API (method/resource/status only).
 - [x] Secret-safe management mutation audit API with bounded query and configurable retention.
-- [ ] Diagnostic bundle and active tunnel inventory/latency metrics.
+- [x] Authenticated, bounded diagnostic bundle with proxy/health/policy context and explicit credential/secret redactions; dashboard download control.
+- [ ] Active tunnel inventory, latency metrics, and richer failover attribution.
 - [x] Global gateway pause/resume/status and bounded drain API, with embedded dashboard controls.
 
 Exit criteria: all core management operations are available in the UI and reflect persisted/live service state.
