@@ -364,3 +364,27 @@ func TestGatewayControlEndpointsRequireAuthAndControlState(t *testing.T) {
 	bad:=apiRequest(server,token,"POST","/api/v1/gateway/drain",`{"timeout_seconds":301}`)
 	if bad.Code!=http.StatusBadRequest { t.Fatalf("bad drain timeout status=%d",bad.Code) }
 }
+
+
+func TestDiagnosticBundleIsAuthenticatedAndRedactsSecrets(t *testing.T) {
+	server, token := testServer(t)
+	group, err := server.store.CreateGroup(context.Background(), "diagnostic-group", "support snapshot")
+	if err != nil { t.Fatal(err) }
+	if _, err := server.store.CreateCredential(context.Background(), group.ID, "private-inbound-user", "sensitive-password-hash", "client"); err != nil { t.Fatal(err) }
+	proxy, err := storage.ParseProxyRecord("socks5://upstream-user:upstream-secret@127.0.0.1:1080", group.ID)
+	if err != nil { t.Fatal(err) }
+	if _, err := server.store.CreateProxy(context.Background(), proxy); err != nil { t.Fatal(err) }
+
+	unauthorized := apiRequest(server, "", "GET", "/api/v1/diagnostics", "")
+	if unauthorized.Code != http.StatusUnauthorized { t.Fatalf("unauthorized status=%d", unauthorized.Code) }
+
+	rec := apiRequest(server, token, "GET", "/api/v1/diagnostics", "")
+	if rec.Code != http.StatusOK { t.Fatalf("diagnostic status=%d body=%s", rec.Code, rec.Body.String()) }
+	body := rec.Body.String()
+	for _, secret := range []string{"upstream-secret", "upstream-user", "private-inbound-user", "sensitive-password-hash", token} {
+		if strings.Contains(body, secret) { t.Fatalf("diagnostic bundle leaked %q", secret) }
+	}
+	for _, expected := range []string{"diagnostic-group", "127.0.0.1", "redactions", "go_version", "health_counts"} {
+		if !strings.Contains(body, expected) { t.Fatalf("diagnostic bundle missing %q: %s", expected, body) }
+	}
+}
