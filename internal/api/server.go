@@ -16,6 +16,7 @@ import (
 
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/security"
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/storage"
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/upstream"
 )
 
 type groupResponse struct {
@@ -61,6 +62,8 @@ type Server struct {
 	policyUpdated func(context.Context,string) error
 	importMu sync.Mutex
 	importPreviews map[string]importPreview
+	proxyTester interface { ProbeEgress(context.Context, upstream.Proxy, string) upstream.ProbeResult }
+	probeTarget string
 }
 
 func NewServer(store *storage.Store,adminToken string)(*Server,error) {
@@ -89,6 +92,7 @@ func (s *Server) Handler()http.Handler {
 	mux.Handle("POST /api/v1/groups/{id}/proxies/import/preview",s.protect(http.HandlerFunc(s.previewProxyImport)))
 	mux.Handle("PATCH /api/v1/proxies/{id}",s.protect(http.HandlerFunc(s.updateProxy)))
 	mux.Handle("DELETE /api/v1/proxies/{id}",s.protect(http.HandlerFunc(s.deleteProxy)))
+	mux.Handle("POST /api/v1/proxies/{id}/test",s.protect(http.HandlerFunc(s.testProxyConnection)))
 	mux.Handle("GET /api/v1/groups/{id}/stats",s.protect(http.HandlerFunc(s.groupStats)))
 	mux.Handle("GET /api/v1/groups/{id}/health",s.protect(http.HandlerFunc(s.groupHealth)))
 	mux.Handle("GET /api/v1/groups/{id}/policy",s.protect(http.HandlerFunc(s.getPolicy)))
