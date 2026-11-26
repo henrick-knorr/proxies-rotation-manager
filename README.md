@@ -37,7 +37,7 @@ Phases 1–4 runtime and operator-dashboard implementation are in progress. The 
 - TCP 1080: authenticated SOCKS5 gateway.
 - TCP 8080: embedded operator dashboard, bearer-token management API, and local health endpoint.
 - Persistent SQLite database volume plus a separately mounted encryption-key secret.
-- Planned dashboard stack: React + TypeScript embedded into the Go application.
+- Current dashboard: dependency-free vanilla JavaScript/CSS embedded into the Go application; React + TypeScript migration remains a documented release decision.
 - No GitHub Actions or CI workflows are required.
 
 ## Core design constraints
@@ -54,4 +54,6 @@ Phases 1–4 runtime and operator-dashboard implementation are in progress. The 
 ## Important protocol behavior
 
 SOCKS5 selects the upstream when a SOCKS5 CONNECT request establishes a tunnel. It cannot transparently change the upstream in the middle of an already-established TCP tunnel. Therefore, the guaranteed rotation unit is each new SOCKS5 connection, not every HTTP request multiplexed or keep-alived inside an existing tunnel. A policy change affects new connections; existing tunnels stay on their current upstream.
-\n\n## Operator dashboard\n\nThe service includes a lightweight embedded dashboard at `http://HOST:8080/`. Enter the `ADMIN_API_TOKEN` to view groups, proxy pools, health and usage summaries, recent audit events, and gateway controls. The initial UI supports group creation and enable/disable, proxy add/import/test/enable/disable, and global gateway pause/resume/drain. Credential create/rotate/enable/disable/revoke and group policy editing are included. A secret-redacted diagnostic bundle can be downloaded from the dashboard. The dashboard includes authenticated active-tunnel inventory with upstream endpoint, live duration, and connection-establishment latency; historical latency distributions and richer failover attribution remain on the roadmap.\n\nThe dashboard is served by the same Go process; no separate frontend service or JavaScript package installation is required. The token is kept in browser `sessionStorage` for the current tab. Keep the management port on a trusted network or behind a TLS reverse proxy.\n
+
+
+## Operator dashboard\n\nThe service includes a lightweight embedded dashboard at `http://HOST:8080/`. Enter the `ADMIN_API_TOKEN` to view groups, proxy pools, health and usage summaries, recent audit events, and gateway controls. The initial UI supports group creation and enable/disable, proxy add/import/test/enable/disable, and global gateway pause/resume/drain. Credential create/rotate/enable/disable/revoke and group policy editing are included. A secret-redacted diagnostic bundle can be downloaded from the dashboard. The dashboard includes authenticated active-tunnel inventory with upstream endpoint, live duration, and connection-establishment latency; historical latency distributions and richer failover attribution remain on the roadmap.\n\nThe dashboard is served by the same Go process; no separate frontend service or JavaScript package installation is required. The token is kept in browser `sessionStorage` for the current tab. Keep the management port on a trusted network or behind a TLS reverse proxy.\n
