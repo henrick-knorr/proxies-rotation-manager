@@ -6,34 +6,41 @@ A Docker-first SOCKS5 gateway that exposes one stable proxy endpoint and rotates
 
 Applications such as OmniRoute, browsers, and scrapers configure one SOCKS5 host and port once. The gateway chooses a healthy upstream proxy for each new SOCKS5 connection, performs automatic failover, and keeps the upstream pool hidden from the client.
 
-Inbound SOCKS5 credentials can select an isolated proxy group. This allows multiple platforms or workloads to share the same public endpoint while using different upstream pools.
+Inbound username/password credentials select isolated proxy groups. Each group has its own upstream pool, rotation strategy, health policy, limits, and statistics. Multiple credentials can be issued for one group and revoked independently.
 
 ## Status
 
 Planning / architecture phase. No runtime functionality is claimed yet.
 
-See:
+## Planning documents
+
 - [Architecture](docs/ARCHITECTURE.md)
+- [Architecture decisions and proposed stack](docs/DECISIONS.md)
+- [Per-group rotation and health policies](docs/ROTATION_POLICIES.md)
+- [Data model and management API](docs/DATA_MODEL_AND_API.md)
+- [Security and operations](docs/SECURITY_AND_OPERATIONS.md)
 - [Implementation roadmap](docs/ROADMAP.md)
 
 ## Planned deployment
 
 - One Docker image / one application container.
-- SOCKS5 listener exposed on port 1080.
-- Web dashboard and management API exposed on port 8080.
-- Persistent database/configuration volume.
+- TCP 1080: authenticated SOCKS5 gateway.
+- TCP 8080: dashboard and management API.
+- Persistent SQLite database and configuration volume.
+- Proposed stack: Go gateway/API, React + TypeScript dashboard embedded into the Go application, SQLite persistence.
 - No GitHub Actions or CI workflows are required.
 
 ## Core design constraints
 
 - One stable inbound SOCKS5 endpoint.
-- Per-new-SOCKS5-connection upstream selection.
-- Credential-based group routing.
-- Bulk proxy import and validation.
-- Health checks, quarantine, recovery, and automatic failover.
-- Real end-to-end proxying; no mock gateway behavior.
-- Authenticated gateway and dashboard; never operate as an open proxy.
+- Per-new-SOCKS5-CONNECT upstream selection.
+- Credential-based group routing with strict pool isolation.
+- Per-group configurable rotation, health, retry, and connection-limit policies.
+- Bulk proxy import with preview, validation, and duplicate handling.
+- Real upstream proxying; mocks do not count as implementation.
+- Mandatory authentication; never operate as an open proxy.
+- Secrets encrypted or hashed appropriately and redacted from logs.
 
 ## Important protocol behavior
 
-SOCKS5 selects the upstream when a SOCKS5 CONNECT request establishes a tunnel. It cannot transparently change the upstream in the middle of an already-established TCP tunnel. Therefore, the guaranteed rotation unit is each new SOCKS5 connection, not every HTTP request multiplexed or keep-alived inside an existing tunnel. The dashboard and documentation must state this clearly.
+SOCKS5 selects the upstream when a SOCKS5 CONNECT request establishes a tunnel. It cannot transparently change the upstream in the middle of an already-established TCP tunnel. Therefore, the guaranteed rotation unit is each new SOCKS5 connection, not every HTTP request multiplexed or keep-alived inside an existing tunnel. A policy change affects new connections; existing tunnels stay on their current upstream.
