@@ -139,3 +139,21 @@ func (*testTrackedConn) RemoteAddr()net.Addr{return &net.TCPAddr{}}
 func (*testTrackedConn) SetDeadline(time.Time)error{return nil}
 func (*testTrackedConn) SetReadDeadline(time.Time)error{return nil}
 func (*testTrackedConn) SetWriteDeadline(time.Time)error{return nil}
+
+
+func TestActiveTunnelSnapshotTracksEstablishedSessionsOnly(t *testing.T) {
+	server := &Server{}
+	client, peer := net.Pipe()
+	defer client.Close()
+	defer peer.Close()
+	server.trackTunnel(client, "group-safe-id", "example.com:443", "127.0.0.1:1080")
+	tunnels := server.ActiveTunnels()
+	if len(tunnels) != 1 { t.Fatalf("tunnel count=%d want=1", len(tunnels)) }
+	got := tunnels[0]
+	if got.GroupID != "group-safe-id" || got.Destination != "example.com:443" || got.UpstreamAddress != "127.0.0.1:1080" {
+		t.Fatalf("unexpected tunnel metadata: %+v", got)
+	}
+	if got.ConnectedAt.IsZero() || got.DurationSeconds < 0 { t.Fatalf("invalid tunnel timing: %+v", got) }
+	server.untrackTunnel(client)
+	if remaining := server.ActiveTunnels(); len(remaining) != 0 { t.Fatalf("tunnel remained after close: %+v", remaining) }
+}
