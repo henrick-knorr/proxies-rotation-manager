@@ -107,7 +107,7 @@ func (w *Worker) scan(ctx context.Context,concurrency int)error {
 				endpoint:=w.Prober.ProbeEndpoint(probeCtx,p)
 				if !endpoint.Reachable {
 					snapshot:=w.Monitor.ReportFailure(g.ID,p.ID,"proxy_connect","upstream endpoint is unreachable",time.Now())
-					w.persist(probeCtx,snapshot)
+					w.persist(snapshot)
 					return
 				}
 				egress:=w.Prober.ProbeEgress(probeCtx,p,w.Target)
@@ -127,6 +127,9 @@ func (w *Worker) scan(ctx context.Context,concurrency int)error {
 	return ctx.Err()
 }
 
-func (w *Worker) persist(ctx context.Context,snapshot Snapshot) {
-	if w.Persistence!=nil{_ = w.Persistence.SaveHealthSnapshot(ctx,snapshot)}
+func (w *Worker) persist(snapshot Snapshot) {
+	if w.Persistence==nil{return}
+	persistCtx,cancel:=context.WithTimeout(context.Background(),2*time.Second)
+	defer cancel()
+	_ = w.Persistence.SaveHealthSnapshot(persistCtx,snapshot)
 }
