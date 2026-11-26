@@ -43,10 +43,9 @@ func TestMigrationUpgradesVersionOneDatabase(t *testing.T) {
 	if _, err := store.DB().Exec("ALTER TABLE proxy_selection_events DROP COLUMN duration_ms"); err != nil { t.Fatal(err) }
 	if _, err := store.DB().Exec("ALTER TABLE proxy_selection_events DROP COLUMN attempt_number"); err != nil { t.Fatal(err) }
 	if _, err := store.DB().Exec("ALTER TABLE proxy_selection_events DROP COLUMN attempt_chain_id"); err != nil { t.Fatal(err) }
-	if _, err := store.DB().Exec("DELETE FROM schema_migrations WHERE version=2"); err != nil { t.Fatal(err) }
-	if _, err := store.DB().Exec("UPDATE schema_migrations SET version=1"); err != nil { t.Fatal(err) }
-	if err := store.Migrate(ctx); err != nil { t.Fatalf("upgrade v1 to v2: %v", err) }
+	if _, err := store.DB().Exec("DELETE FROM schema_migrations WHERE version>1"); err != nil { t.Fatal(err) }
+	if err := store.Migrate(ctx); err != nil { t.Fatalf("upgrade v1 to v3: %v", err) }
 	var version int
 	if err := store.DB().QueryRow("SELECT MAX(version) FROM schema_migrations").Scan(&version); err != nil { t.Fatal(err) }
-	if version != 2 { t.Fatalf("version=%d want=2", version) }
+	if version != 3 { t.Fatalf("version=%d want=3", version) }
 }
