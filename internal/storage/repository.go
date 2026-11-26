@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -140,6 +141,7 @@ func (s *Store) MarkCredentialUsed(ctx context.Context,id string) error {
 
 func (s *Store) CreateProxy(ctx context.Context,p ProxyRecord)(string,error) {
 	if p.GroupID==""||p.Host==""||p.Port==0{return "",errors.New("group, host, and valid port are required")}
+	if strings.ContainsAny(p.Host,"\\r\\n\\t /") { return "",errors.New("proxy host contains invalid characters") }
 	p.Protocol=strings.ToLower(p.Protocol)
 	if p.Protocol!="socks5"&&p.Protocol!="http"&&p.Protocol!="https"{return "",upstream.ErrUnsupportedScheme}
 	if p.Weight<0||p.Weight>1000000{return "",errors.New("proxy weight is outside allowed range")}
@@ -151,12 +153,21 @@ func (s *Store) CreateProxy(ctx context.Context,p ProxyRecord)(string,error) {
 		if err!=nil{return "",err}
 	}
 	if p.TagsJSON==""{p.TagsJSON="[]"}
+	var tags []string
+	if err:=json.Unmarshal([]byte(p.TagsJSON),&tags);err!=nil{return "",errors.New("proxy tags must be a JSON string array")}
+	var groupEnabled int
+	if err:=s.db.QueryRowContext(ctx,"SELECT enabled FROM groups WHERE id=?",p.GroupID).Scan(&groupEnabled);err!=nil{return "",err}
+	if groupEnabled!=1{return "",errors.New("cannot add upstream to a disabled group")}
 	id,err:=newID();if err!=nil{return "",err}
 	now:=time.Now().UTC().Format(time.RFC3339Nano)
-	_,err=s.db.ExecContext(ctx,"INSERT INTO upstream_proxies(id,group_id,protocol,host,port,auth_username,auth_password_ciphertext,enabled,weight,tags_json,provider,region,notes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+	tx,err:=s.db.BeginTx(ctx,nil)
+	if err!=nil{return "",err}
+	defer tx.Rollback()
+	_,err=tx.ExecContext(ctx,"INSERT INTO upstream_proxies(id,group_id,protocol,host,port,auth_username,auth_password_ciphertext,enabled,weight,tags_json,provider,region,notes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
 		id,p.GroupID,p.Protocol,p.Host,int(p.Port),p.Username,encrypted,boolInt(p.Enabled),p.Weight,p.TagsJSON,p.Provider,p.Region,p.Notes,now,now)
 	if err!=nil{return "",fmt.Errorf("create upstream proxy: %w",err)}
-	_,_=s.db.ExecContext(ctx,"INSERT INTO proxy_health(proxy_id,state) VALUES(?, 'unknown')",id)
+	if _,err=tx.ExecContext(ctx,"INSERT INTO proxy_health(proxy_id,state) VALUES(?, 'unknown')",id);err!=nil{return "",err}
+	if err=tx.Commit();err!=nil{return "",err}
 	return id,nil
 }
 
