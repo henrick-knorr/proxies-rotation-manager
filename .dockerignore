@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+secrets/
+*.db
+*.db-shm
+*.db-wal
+bin/
+dist/
+node_modules/
