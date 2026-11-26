@@ -43,14 +43,6 @@ type stickyEntry struct {
 	expires time.Time
 }
 
-type stickyContextKey struct{}
-
-// WithStickyKey attaches an explicit stable identity to a selection request.
-// The gateway should use an authenticated credential ID, never a password.
-func WithStickyKey(ctx context.Context, key string) context.Context {
-	return context.WithValue(ctx, stickyContextKey{}, key)
-}
-
 type Selector struct {
 	source CandidateSource
 	mu sync.Mutex
@@ -174,7 +166,7 @@ func selectLeastUsed(proxies []upstream.Proxy) upstream.Proxy {
 }
 
 func (s *Selector) selectSticky(ctx context.Context, groupID string, proxies []upstream.Proxy, policy Policy) upstream.Proxy {
-	identity, _ := ctx.Value(stickyContextKey{}).(string)
+	identity := upstream.StickyIdentity(ctx)
 	if identity == "" { identity = groupID }
 	key := groupID + ":" + identity
 	now := time.Now()
