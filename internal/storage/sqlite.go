@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/security"
 	_ "modernc.org/sqlite"
 )
 
@@ -17,6 +18,7 @@ const schemaVersion = 1
 
 type Store struct {
 	db *sql.DB
+	secretBox *security.SecretBox
 }
 
 func Open(ctx context.Context, databasePath string) (*Store, error) {
