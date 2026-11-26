@@ -52,7 +52,7 @@ Create `.env` with:
 
 Create `secrets/encryption_key` as a persistent 32-byte encryption key in the format accepted by `security.LoadEncryptionKey`. Preserve it with the database backup. Losing it makes stored upstream passwords unrecoverable.
 
-Port 1080 is the authenticated SOCKS5 listener. Port 8080 is the bearer-token management API and health endpoint; there is no React dashboard yet. Restrict port 8080 to a trusted management network or TLS reverse proxy.
+Port 1080 is the authenticated SOCKS5 listener. Port 8080 serves the embedded operator dashboard at `/`, the bearer-token management API under `/api/v1/`, and `/healthz`. The dashboard static shell is served without a token; all management data and mutations remain protected by the existing bearer-token middleware. The UI stores the entered token in browser `sessionStorage` for the current tab only. Restrict port 8080 to a trusted management network or TLS reverse proxy; do not expose it directly to the public internet.
 
 ## API smoke-test sequence
 
@@ -104,11 +104,11 @@ Also test bad inbound credentials, disabled credentials, disabled groups, empty 
 
 ## Known gaps before production release
 
-- No React/TypeScript dashboard; port 8080 is API-only.
+- Embedded dashboard is an initial operational slice, not full Phase 4: no credential management screens, policy editor, proxy edit/delete UI, diagnostic bundle, or active-tunnel inventory/latency charts yet.
 - CSV parsing, row selection, and update-existing import reconciliation are not implemented.
 - No complete active-tunnel/failover event/latency/per-proxy usage dashboard.
 - No subscription source manager or OmniRoute guided setup; these remain optional extensions.
-- Graceful draining of active tunnels is not implemented; shutdown closes active sockets.
+- Global pause/resume/status and bounded drain controls are implemented. Drain is global to the single gateway process; successful drain leaves admission paused, while timeout closes remaining sockets. Per-group pause is not implemented.
 - A committed `go.sum` is not present at this checkpoint; generate and review it with `go mod tidy`.
 - Full unit, integration, race, load, soak, Docker, backup/restore, and restart testing remain to be run.
 
@@ -140,3 +140,4 @@ All endpoints require the management bearer token.
 - `POST /api/v1/gateway/resume`: re-enables admission.
 - `POST /api/v1/gateway/drain`: pauses admission and waits for existing client sockets to close. An optional body `{"timeout_seconds":20}` is accepted from 1–20 seconds (default 20). On timeout remaining client sockets are force-closed; the gateway remains paused. On successful drain it also remains paused until explicitly resumed.
 - Controls are global to this single gateway process, not per group. Validate in staging/maintenance windows; do not use pause or drain casually on a live customer endpoint.
+\n\n## Embedded dashboard smoke tests\n\n- Open `http://127.0.0.1:8080/`; confirm the dashboard shell and token-entry screen load.\n- Enter `ADMIN_API_TOKEN`; confirm group list, proxy pool, usage, health, audit, and gateway status load from live API responses.\n- Create and disable/enable a group. Add one proxy and run the operator connectivity test.\n- Preview a multi-line import, verify counts, then commit; confirm the pool refreshes and the preview token cannot be replayed.\n- Pause, resume, and (only in staging/maintenance) drain the gateway; confirm the displayed state and active connection count.\n- Reload the browser tab: the token may persist only in that tab's `sessionStorage`; closing the tab should end that session.\n- Verify API calls without a bearer token still return 401. The dashboard shell itself is intentionally public and contains no management data.\n\nThe dashboard is dependency-free static JavaScript embedded with `go:embed`; there is no npm build step or separate frontend service. The Go compiler and browser behavior still require DevOps validation.\n
