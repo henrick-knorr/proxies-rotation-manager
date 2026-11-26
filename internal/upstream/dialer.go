@@ -54,6 +54,12 @@ type AttemptObserver interface {
 	UpstreamAttemptSucceeded(ctx context.Context, groupID, proxyID string)
 }
 
+// AttemptMetricsObserver receives one event for every selected upstream attempt.
+// Duration covers TCP connection plus proxy negotiation/CONNECT establishment.
+type AttemptMetricsObserver interface {
+	UpstreamAttemptCompleted(ctx context.Context, groupID, proxyID string, attempt int, result, failureCategory string, duration time.Duration)
+}
+
 type ConnectionTracker interface {
 	ConnectionOpened(groupID,proxyID string)
 	ConnectionClosed(groupID,proxyID string)
@@ -136,9 +142,21 @@ func (d *Dialer) DialContext(ctx context.Context, groupID, network, address stri
 		if p.ID == "" || p.GroupID != groupID || p.Host == "" || p.Port == 0 {
 			return nil, errors.New("selector returned an invalid or cross-group upstream")
 		}
+		attemptStarted := time.Now()
 		conn, dialErr := attemptDialer.dialSelected(attemptCtx, p, address)
+		attemptDuration := time.Since(attemptStarted)
+		if metrics, ok := d.Observer.(AttemptMetricsObserver); ok {
+			result, category := "connected", ""
+			if dialErr != nil {
+				result = "failed"
+				category = classifyAttemptFailure(dialErr)
+			}
+			metrics.UpstreamAttemptCompleted(ctx, groupID, p.ID, attempt+1, result, category, attemptDuration)
+		}
 		if dialErr == nil {
-			if d.Observer != nil { d.Observer.UpstreamAttemptSucceeded(ctx, groupID, p.ID) }
+			if d.Observer != nil {
+				if _, ok := d.Observer.(AttemptMetricsObserver); !ok { d.Observer.UpstreamAttemptSucceeded(ctx, groupID, p.ID) }
+			}
 			if d.Tracker != nil {
 				d.Tracker.ConnectionOpened(groupID,p.ID)
 				conn=&trackedConn{Conn:conn,tracker:d.Tracker,groupID:groupID,proxyID:p.ID}
@@ -147,9 +165,19 @@ func (d *Dialer) DialContext(ctx context.Context, groupID, network, address stri
 		}
 		lastErr = dialErr
 		excluded = append(excluded, p.ID)
-		if d.Observer != nil { d.Observer.UpstreamAttemptFailed(ctx, groupID, p.ID, dialErr) }
+		if d.Observer != nil {
+			if _, ok := d.Observer.(AttemptMetricsObserver); !ok { d.Observer.UpstreamAttemptFailed(ctx, groupID, p.ID, dialErr) }
+		}
 	}
 	return nil, fmt.Errorf("upstream connection failed after %d attempts: %w", len(excluded), lastErr)
+}
+
+func classifyAttemptFailure(err error) string {
+	if errors.Is(err, ErrProxyAuth) { return "upstream_authentication" }
+	if errors.Is(err, context.DeadlineExceeded) { return "upstream_timeout" }
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() { return "upstream_timeout" }
+	return "upstream_connect"
 }
 
 type ProbeResult struct {
