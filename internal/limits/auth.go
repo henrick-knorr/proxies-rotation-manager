@@ -34,6 +34,7 @@ func (l *AuthRateLimiter) Allow(key string)bool {
 	defer l.mu.Unlock()
 	b:=l.buckets[key]
 	if now.Before(b.blockedUntil){return false}
+	if !b.blockedUntil.IsZero()&&!now.Before(b.blockedUntil){b=authBucket{windowStarted:now}}
 	if b.windowStarted.IsZero()||now.Sub(b.windowStarted)>=l.window {
 		b=authBucket{windowStarted:now}
 	}
