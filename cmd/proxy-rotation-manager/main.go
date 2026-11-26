@@ -116,6 +116,13 @@ func run() error {
 
 	apiServer,err:=api.NewServer(store,adminToken)
 	if err!=nil{_ = socksListener.Close();return err}
+	apiServer.SetPolicyUpdatedHook(func(callCtx context.Context,groupID string)error{
+		group,err:=store.GetGroup(callCtx,groupID)
+		if err!=nil{return err}
+		if err:=selector.SetPolicy(groupID,rotation.Policy{Strategy:rotation.Strategy(group.RotationStrategy),StickyTTL:group.StickyTTL,LeastUsedWindow:group.LeastUsedWindow});err!=nil{return err}
+		if err:=monitor.ConfigureGroup(groupID,health.Config{CheckInterval:group.HealthInterval,FailureThreshold:group.FailureThreshold,RecoveryCooldown:group.RecoveryCooldown,RecoverySuccesses:group.RecoverySuccesses});err!=nil{return err}
+		return limiter.SetGroupLimit(groupID,group.MaxConnections)
+	})
 	httpAddress:=env("HTTP_LISTEN_ADDR",":8080")
 	httpServer:=&http.Server{
 		Addr:httpAddress,Handler:apiServer.Handler(),
