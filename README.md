@@ -10,7 +10,7 @@ Inbound username/password credentials select isolated proxy groups. Each group h
 
 ## Status
 
-Phase 1 implementation is in progress. Committed code now includes the authenticated SOCKS5 CONNECT server core, SOCKS5/HTTP CONNECT/HTTPS upstream adapters, group-aware rotation strategies, bounded connection-establishment failover, sticky identity context, and global/per-group connection limiting. Protocol and selection tests have been committed but have not yet been executed. The service is not yet wired into a complete runnable application; no deployable gateway release is claimed.
+Phase 1/2 runtime implementation is in progress. The repository now contains a service entry point, authenticated SOCKS5 gateway, SOCKS5/HTTP CONNECT/HTTPS adapters, group-aware rotation and bounded failover, active-tunnel tracking, connection limits, SQLite schema/repositories, Argon2id inbound credential hashes, AES-GCM upstream-secret encryption, a health state machine/probe worker, a bearer-token management API, and Docker packaging. Automated tests have been committed but have not yet been executed in this environment. The React dashboard and subscription/OmniRoute extensions remain planned; the API is currently the management interface. Do not treat this as a verified production release.
 
 ## Planning documents
 
@@ -19,6 +19,7 @@ Phase 1 implementation is in progress. Committed code now includes the authentic
 - [Per-group rotation and health policies](docs/ROTATION_POLICIES.md)
 - [Data model and management API](docs/DATA_MODEL_AND_API.md)
 - [Security and operations](docs/SECURITY_AND_OPERATIONS.md)
+- [Deployment and management API setup](docs/DEPLOYMENT.md)
 - [Subscription management and OmniRoute integration extensions](docs/SUBSCRIPTIONS_AND_OMNIROUTE.md)
 - [Implementation roadmap](docs/ROADMAP.md)
 
