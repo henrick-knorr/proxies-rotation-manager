@@ -14,6 +14,14 @@ This handoff describes the current backend implementation checkpoint. It is inte
 - No GitHub Actions or hosted CI workflows; run checks manually.
 - Keep `.env`, `secrets/encryption_key`, database files, and real proxy credentials out of commits and logs.
 
+## Historical latency and failover attribution checks
+
+- Confirm SQLite schema migration v1 → v2 adds `duration_ms` and `attempt_number` without losing existing selection events; fresh databases should report schema version 2.
+- Establish connections through a group with one failing upstream followed by a working upstream. Confirm each attempt is recorded with its duration and one-based retry number, while the successful tunnel's establishment latency still appears in the active-tunnel inventory.
+- Check `GET /api/v1/groups/{id}/usage?hours=24`: per-proxy average, p50, p95 and sample count should reflect measured attempts; `retry_attempts` counts attempts numbered above one. `recent_events` is capped at 100, and percentile calculation uses at most the latest 10,000 measured attempts per group.
+- Historical records created before schema v2 have zero duration and are excluded from latency percentiles; their existing success/failure counts remain available.
+- Latency measures upstream connection plus proxy negotiation/CONNECT establishment only. It excludes client-side relay duration and intentionally does not persist destination hostnames or application payload.
+
 ## First validation pass
 
 Run these from the repository root in a Go 1.23+ environment with module proxy access:
@@ -21,7 +29,7 @@ Run these from the repository root in a Go 1.23+ environment with module proxy a
 ```sh
 go mod tidy
 make fmt
-go test ./...
+go test ./...\ngo test -race ./...
 go test -race ./...
 go vet ./...
 make build
