@@ -89,7 +89,12 @@ func (w *Worker) scan(ctx context.Context,concurrency int)error {
 			if !proxy.Enabled{continue}
 			now:=time.Now()
 			if !w.Monitor.BeginProbe(group.ID,proxy.ID,now){continue}
-			sem<-struct{}{}
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				w.Monitor.CancelProbe(group.ID, proxy.ID)
+				continue
+			}
 			wg.Add(1)
 			go func(g GroupConfig,p upstream.Proxy){
 				defer wg.Done()
@@ -99,6 +104,7 @@ func (w *Worker) scan(ctx context.Context,concurrency int)error {
 				select {
 				case <-ctx.Done():
 					timer.Stop()
+					w.Monitor.CancelProbe(g.ID, p.ID)
 					return
 				case <-timer.C:
 				}
