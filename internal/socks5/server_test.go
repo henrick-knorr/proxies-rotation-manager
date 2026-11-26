@@ -121,3 +121,21 @@ func TestPauseResumeAndDrainGatewaySessions(t *testing.T) {
 	if !status.Paused || status.ActiveConnections!=0 { t.Fatalf("drain status=%+v",status) }
 	if _,err:=client.Write([]byte("x"));err==nil { t.Fatal("active socket was not force-closed") }
 }
+
+func TestDrainWithNoActiveSessionsReturnsPaused(t *testing.T) {
+	server:=&Server{}
+	status,err:=server.Drain(context.Background())
+	if err!=nil { t.Fatalf("drain without active sessions failed: %v",err) }
+	if !status.Paused || status.ActiveConnections!=0 { t.Fatalf("unexpected drained status: %+v",status) }
+	if server.track(context.Background(),&testTrackedConn{}) { t.Fatal("gateway admitted connection after successful drain") }
+}
+
+type testTrackedConn struct{}
+func (*testTrackedConn) Read([]byte)(int,error){return 0,io.EOF}
+func (*testTrackedConn) Write(p []byte)(int,error){return len(p),nil}
+func (*testTrackedConn) Close()error{return nil}
+func (*testTrackedConn) LocalAddr()net.Addr{return &net.TCPAddr{}}
+func (*testTrackedConn) RemoteAddr()net.Addr{return &net.TCPAddr{}}
+func (*testTrackedConn) SetDeadline(time.Time)error{return nil}
+func (*testTrackedConn) SetReadDeadline(time.Time)error{return nil}
+func (*testTrackedConn) SetWriteDeadline(time.Time)error{return nil}
