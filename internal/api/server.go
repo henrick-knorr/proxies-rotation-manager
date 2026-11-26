@@ -258,6 +258,38 @@ func (s *Server) previewProxyImport(w http.ResponseWriter,r *http.Request) {
 	writeJSON(w,http.StatusOK,map[string]any{"group_id":groupID,"rows":rows,"valid":valid,"invalid":invalid,"duplicates":duplicates,"accepted_formats":[]string{"socks5://","http://","https://"}})
 }
 
+
+func (s *Server) commitProxyImport(w http.ResponseWriter, r *http.Request) {
+	var request struct { Lines []string `json:"lines"` }
+	if !decodeJSON(w, r, &request) { return }
+	if len(request.Lines) == 0 || len(request.Lines) > 500 {
+		writeError(w, http.StatusBadRequest, "provide between 1 and 500 proxy lines")
+		return
+	}
+	groupID := r.PathValue("id")
+	records := make([]storage.ProxyRecord, 0, len(request.Lines))
+	for index, line := range request.Lines {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") { continue }
+		record, err := storage.ParseProxyRecord(line, groupID)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error":"import rejected; correct invalid rows and retry", "line":index+1})
+			return
+		}
+		records = append(records, record)
+	}
+	if len(records) == 0 {
+		writeError(w, http.StatusBadRequest, "no proxy records to import")
+		return
+	}
+	ids, err := s.store.CreateProxies(r.Context(), records)
+	if err != nil {
+		writeError(w, http.StatusConflict, "import was not committed; check for duplicates or invalid proxy settings")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"group_id":groupID, "created":len(ids), "proxy_ids":ids})
+}
+
 func proxyImportKey(protocol,host string,port uint16,username string)string {
 	return strings.ToLower(protocol)+"|"+strings.ToLower(host)+"|"+strconv.Itoa(int(port))+"|"+username
 }
