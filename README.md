@@ -10,7 +10,7 @@ Inbound username/password credentials select isolated proxy groups. Each group h
 
 ## Status
 
-Phase 1 implementation has started. The first code increment adds an authenticated SOCKS5 CONNECT server core with injected group-authentication and upstream-dialer interfaces plus protocol tests. It is not yet wired into a runnable application or verified end-to-end against real upstream adapters; no complete gateway release is claimed.
+Phase 1 implementation is in progress. Committed code now includes the authenticated SOCKS5 CONNECT server core, SOCKS5/HTTP CONNECT/HTTPS upstream adapters, group-aware rotation strategies, bounded connection-establishment failover, sticky identity context, and global/per-group connection limiting. Protocol and selection tests have been committed but have not yet been executed. The service is not yet wired into a complete runnable application; no deployable gateway release is claimed.
 
 ## Planning documents
 
