@@ -132,6 +132,46 @@ func (d *Dialer) DialContext(ctx context.Context, groupID, network, address stri
 	return nil, fmt.Errorf("upstream connection failed after %d attempts: %w", len(excluded), lastErr)
 }
 
+type ProbeResult struct {
+	Reachable bool
+	Negotiated bool
+	Egress bool
+	Latency time.Duration
+	FailureCategory string
+}
+
+// ProbeEndpoint checks only TCP reachability of the upstream proxy endpoint.
+func (d *Dialer) ProbeEndpoint(ctx context.Context, p Proxy) ProbeResult {
+	started := time.Now()
+	conn, err := d.connectProxy(ctx, p)
+	result := ProbeResult{Latency:time.Since(started)}
+	if err != nil {
+		result.FailureCategory = "proxy_connect"
+		return result
+	}
+	_ = conn.Close()
+	result.Reachable = true
+	return result
+}
+
+// ProbeEgress performs the real upstream protocol handshake and CONNECT to an
+// explicit operator-configured target. It never sends application payload.
+func (d *Dialer) ProbeEgress(ctx context.Context, p Proxy, target string) ProbeResult {
+	started := time.Now()
+	conn, err := d.dialSelected(ctx, p, target)
+	result := ProbeResult{Latency:time.Since(started)}
+	if err != nil {
+		result.FailureCategory = "proxy_negotiation_or_egress"
+		if errors.Is(err, ErrProxyAuth) { result.FailureCategory = "proxy_authentication" }
+		return result
+	}
+	_ = conn.Close()
+	result.Reachable = true
+	result.Negotiated = true
+	result.Egress = true
+	return result
+}
+
 func (d *Dialer) dialSelected(ctx context.Context, p Proxy, address string) (net.Conn, error) {
 	switch strings.ToLower(p.Protocol) {
 	case "socks5":
