@@ -1,0 +1,300 @@
+package socks5
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strconv"
+	"time"
+)
+
+const (
+	version5       = 0x05
+	methodNoAuth   = 0x00
+	methodUserPass = 0x02
+	methodReject   = 0xff
+	authVersion    = 0x01
+	cmdConnect     = 0x01
+	repSucceeded   = 0x00
+	repGeneralFail = 0x01
+	repNotAllowed  = 0x02
+	repNetworkFail = 0x03
+	repHostFail    = 0x04
+	repRefused     = 0x05
+	repCommand     = 0x07
+	repAddressType = 0x08
+)
+
+var (
+	ErrAuthentication = errors.New("SOCKS5 authentication failed")
+	ErrNoDialer       = errors.New("SOCKS5 upstream dialer is not configured")
+)
+
+// Authenticator validates gateway credentials and returns the isolated group
+// selected by those credentials. Implementations must reject unknown or
+// disabled credentials; callers must not provide a default-group fallback.
+type Authenticator interface {
+	Authenticate(ctx context.Context, username, password string) (groupID string, err error)
+}
+
+// Dialer establishes a connection to the requested destination through an
+// upstream selected exclusively from groupID.
+type Dialer interface {
+	DialContext(ctx context.Context, groupID, network, address string) (net.Conn, error)
+}
+
+type Server struct {
+	Authenticator Authenticator
+	Dialer        Dialer
+	HandshakeTimeout time.Duration
+	RelayTimeout     time.Duration
+}
+
+func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
+	if s.Authenticator == nil || s.Dialer == nil {
+		return ErrNoDialer
+	}
+	go func() {
+		<-ctx.Done()
+		_ = listener.Close()
+	}()
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			if ne, ok := err.(net.Error); ok && ne.Temporary() {
+				time.Sleep(50 * time.Millisecond)
+				continue
+			}
+			return err
+		}
+		go func() {
+			defer conn.Close()
+			_ = s.handle(ctx, conn)
+		}()
+	}
+}
+
+func (s *Server) handle(parent context.Context, client net.Conn) error {
+	timeout := s.HandshakeTimeout
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	_ = client.SetDeadline(time.Now().Add(timeout))
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+
+	groupID, err := s.authenticate(ctx, client)
+	if err != nil {
+		return err
+	}
+	host, port, err := readConnectRequest(client)
+	if err != nil {
+		return err
+	}
+	upstream, err := s.Dialer.DialContext(ctx, groupID, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
+	if err != nil {
+		_ = writeReply(client, mapDialError(err), nil)
+		return err
+	}
+	defer upstream.Close()
+	if err := writeReply(client, repSucceeded, upstream.LocalAddr()); err != nil {
+		return err
+	}
+	_ = client.SetDeadline(time.Time{})
+	return relay(client, upstream, s.RelayTimeout)
+}
+
+func (s *Server) authenticate(ctx context.Context, conn net.Conn) (string, error) {
+	var header [2]byte
+	if _, err := io.ReadFull(conn, header[:]); err != nil {
+		return "", err
+	}
+	if header[0] != version5 || header[1] == 0 {
+		_, _ = conn.Write([]byte{version5, methodReject})
+		return "", fmt.Errorf("invalid SOCKS5 greeting")
+	}
+	methods := make([]byte, int(header[1]))
+	if _, err := io.ReadFull(conn, methods); err != nil {
+		return "", err
+	}
+	hasUserPass := false
+	for _, method := range methods {
+		if method == methodUserPass {
+			hasUserPass = true
+			break
+		}
+	}
+	if !hasUserPass {
+		_, _ = conn.Write([]byte{version5, methodReject})
+		return "", ErrAuthentication
+	}
+	if _, err := conn.Write([]byte{version5, methodUserPass}); err != nil {
+		return "", err
+	}
+
+	var authHeader [2]byte
+	if _, err := io.ReadFull(conn, authHeader[:]); err != nil {
+		return "", err
+	}
+	if authHeader[0] != authVersion || authHeader[1] == 0 {
+		_, _ = conn.Write([]byte{authVersion, 0x01})
+		return "", ErrAuthentication
+	}
+	username := make([]byte, int(authHeader[1]))
+	if _, err := io.ReadFull(conn, username); err != nil {
+		return "", err
+	}
+	var passwordLen [1]byte
+	if _, err := io.ReadFull(conn, passwordLen[:]); err != nil {
+		return "", err
+	}
+	if passwordLen[0] == 0 {
+		_, _ = conn.Write([]byte{authVersion, 0x01})
+		return "", ErrAuthentication
+	}
+	password := make([]byte, int(passwordLen[0]))
+	if _, err := io.ReadFull(conn, password); err != nil {
+		return "", err
+	}
+	groupID, err := s.Authenticator.Authenticate(ctx, string(username), string(password))
+	// Clear credential buffers as soon as authentication has completed.
+	clear(username)
+	clear(password)
+	if err != nil || groupID == "" {
+		_, _ = conn.Write([]byte{authVersion, 0x01})
+		return "", ErrAuthentication
+	}
+	_, err = conn.Write([]byte{authVersion, 0x00})
+	return groupID, err
+}
+
+func readConnectRequest(conn net.Conn) (string, uint16, error) {
+	var header [4]byte
+	if _, err := io.ReadFull(conn, header[:]); err != nil {
+		return "", 0, err
+	}
+	if header[0] != version5 {
+		_ = writeReply(conn, repGeneralFail, nil)
+		return "", 0, fmt.Errorf("invalid SOCKS5 request version")
+	}
+	if header[1] != cmdConnect {
+		_ = writeReply(conn, repCommand, nil)
+		return "", 0, fmt.Errorf("unsupported SOCKS5 command %d", header[1])
+	}
+	if header[2] != 0 {
+		_ = writeReply(conn, repGeneralFail, nil)
+		return "", 0, fmt.Errorf("invalid SOCKS5 reserved byte")
+	}
+
+	var host string
+	switch header[3] {
+	case 0x01:
+		address := make([]byte, net.IPv4len)
+		if _, err := io.ReadFull(conn, address); err != nil {
+			return "", 0, err
+		}
+		host = net.IP(address).String()
+	case 0x03:
+		var length [1]byte
+		if _, err := io.ReadFull(conn, length[:]); err != nil {
+			return "", 0, err
+		}
+		if length[0] == 0 {
+			_ = writeReply(conn, repAddressType, nil)
+			return "", 0, fmt.Errorf("empty SOCKS5 domain")
+		}
+		domain := make([]byte, int(length[0]))
+		if _, err := io.ReadFull(conn, domain); err != nil {
+			return "", 0, err
+		}
+		host = string(domain)
+	case 0x04:
+		address := make([]byte, net.IPv6len)
+		if _, err := io.ReadFull(conn, address); err != nil {
+			return "", 0, err
+		}
+		host = net.IP(address).String()
+	default:
+		_ = writeReply(conn, repAddressType, nil)
+		return "", 0, fmt.Errorf("unsupported SOCKS5 address type %d", header[3])
+	}
+	var portBytes [2]byte
+	if _, err := io.ReadFull(conn, portBytes[:]); err != nil {
+		return "", 0, err
+	}
+	return host, binary.BigEndian.Uint16(portBytes[:]), nil
+}
+
+func writeReply(conn net.Conn, reply byte, bound net.Addr) error {
+	var atyp byte = 0x01
+	var address []byte = []byte{0, 0, 0, 0}
+	var port uint16
+	if tcp, ok := bound.(*net.TCPAddr); ok && tcp != nil {
+		if ip4 := tcp.IP.To4(); ip4 != nil {
+			address = ip4
+			atyp = 0x01
+		} else if ip6 := tcp.IP.To16(); ip6 != nil {
+			address = ip6
+			atyp = 0x04
+		}
+		if tcp.Port > 0 && tcp.Port <= 65535 {
+			port = uint16(tcp.Port)
+		}
+	}
+	response := []byte{version5, reply, 0x00, atyp}
+	response = append(response, address...)
+	response = binary.BigEndian.AppendUint16(response, port)
+	_, err := conn.Write(response)
+	return err
+}
+
+func mapDialError(err error) byte {
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return repHostFail
+	}
+	if errors.Is(err, syscallECONNREFUSED) {
+		return repRefused
+	}
+	if errors.Is(err, syscallENETUNREACH) {
+		return repNetworkFail
+	}
+	return repGeneralFail
+}
+
+// Variables keep platform-specific errno checks in one place and make the
+// protocol package portable across supported Go targets.
+var (
+	syscallECONNREFUSED = errors.New("connection refused")
+	syscallENETUNREACH  = errors.New("network is unreachable")
+)
+
+func relay(client, upstream net.Conn, timeout time.Duration) error {
+	if timeout > 0 {
+		_ = client.SetDeadline(time.Now().Add(timeout))
+		_ = upstream.SetDeadline(time.Now().Add(timeout))
+	}
+	type result struct{ err error }
+	done := make(chan result, 2)
+	copyHalf := func(dst, src net.Conn) {
+		_, err := io.Copy(dst, src)
+		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		}
+		done <- result{err: err}
+	}
+	go copyHalf(upstream, client)
+	go copyHalf(client, upstream)
+	first := <-done
+	second := <-done
+	if first.err != nil {
+		return first.err
+	}
+	return second.err
+}
