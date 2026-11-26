@@ -31,6 +31,15 @@ type Proxy struct {
 	Port uint16
 	Username string
 	Password string
+
+	// Selection metadata is supplied by the group-scoped registry.
+	Enabled bool
+	Healthy bool
+	Quarantined bool
+	Weight int
+	ActiveConnections int
+	MaxConnections int
+	SelectionsInWindow int64
 }
 
 // Selector must return only a candidate owned by groupID.
