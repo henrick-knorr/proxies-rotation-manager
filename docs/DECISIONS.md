@@ -51,6 +51,10 @@ This is the recommended baseline: simple runtime deployment with clear internal 
 - Browser extensions or application-specific client integrations.
 - Advanced adaptive strategies until baseline metrics are trustworthy.
 
+## Optional extension decision
+
+Subscription import/refresh, group-scoped subscription export, and OmniRoute compatibility are approved as optional extensions. They must reuse the core group-scoped proxy registry and rotation engine; they must not introduce a parallel pool or make the gateway depend on OmniRoute. The recommended OmniRoute mode is one stable SOCKS5 endpoint with a dedicated group credential. Subscription ingestion and export are delivered after the core gateway foundations. Detailed requirements are in [Subscription and OmniRoute Integration Extensions](SUBSCRIPTIONS_AND_OMNIROUTE.md).
+
 ## Configuration philosophy
 - Safe defaults are editable per group.
 - The dashboard shows effective policy and validates changes before saving.
