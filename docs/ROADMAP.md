@@ -18,6 +18,8 @@ Exit criteria: specification and scope are agreed before runtime implementation 
 
 ## Phase 1 — Real gateway foundation
 
+Current progress: the reusable authenticated SOCKS5 CONNECT protocol core and initial protocol tests have been added under `internal/socks5`. Application wiring, production credential/group resolution, upstream adapters, relay lifecycle hardening, and end-to-end verification remain outstanding. This is an implementation increment, not a completed gateway.
+
 - Implement Go service skeleton and configuration/bootstrap handling.
 - Implement SOCKS5 listener with mandatory inbound username/password authentication.
 - Resolve inbound credentials to one group; reject unknown/disabled credentials and groups.
