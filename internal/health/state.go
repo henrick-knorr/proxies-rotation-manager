@@ -48,11 +48,11 @@ type Monitor struct {
 	mu sync.RWMutex
 	groupConfig map[string]Config
 	records map[string]Snapshot
-	inFlight map[string]bool
+	inFlight map[string]time.Time
 }
 
 func NewMonitor() *Monitor {
-	return &Monitor{groupConfig:make(map[string]Config), records:make(map[string]Snapshot), inFlight:make(map[string]bool)}
+	return &Monitor{groupConfig:make(map[string]Config), records:make(map[string]Snapshot), inFlight:make(map[string]time.Time)}
 }
 
 func (m *Monitor) ConfigureGroup(groupID string, config Config) error {
@@ -148,7 +148,7 @@ func (m *Monitor) BeginProbe(groupID, proxyID string, now time.Time) bool {
 	if m.inFlight[key] { return false }
 	r, ok := m.records[key]
 	if !ok || r.State == Unknown {
-		m.inFlight[key] = true
+		m.inFlight[key] = r.LastCheck
 		if !ok { r = Snapshot{GroupID:groupID, ProxyID:proxyID, State:Unknown} }
 		r.LastCheck = now
 		m.records[key] = r
@@ -164,6 +164,20 @@ func (m *Monitor) BeginProbe(groupID, proxyID string, now time.Time) bool {
 	r.LastCheck = now
 	m.records[key] = r
 	return true
+}
+
+// CancelProbe releases a reserved probe without changing its health state.
+// It restores the previous check timestamp so cancellation does not delay recovery.
+func (m *Monitor) CancelProbe(groupID, proxyID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := recordKey(groupID, proxyID)
+	previous, ok := m.inFlight[key]
+	if !ok { return }
+	r := m.records[key]
+	r.LastCheck = previous
+	m.records[key] = r
+	delete(m.inFlight, key)
 }
 
 // Restore loads a persisted health record during startup. In-flight probes
