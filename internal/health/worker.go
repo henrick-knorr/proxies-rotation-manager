@@ -115,11 +115,11 @@ func (w *Worker) scan(ctx context.Context,concurrency int)error {
 					category:=egress.FailureCategory
 					if category==""{category="egress_failed"}
 					snapshot:=w.Monitor.ReportFailure(g.ID,p.ID,category,"upstream protocol negotiation or egress check failed",time.Now())
-					w.persist(probeCtx,snapshot)
+					w.persist(snapshot)
 					return
 				}
 				snapshot:=w.Monitor.ReportSuccess(g.ID,p.ID,time.Now())
-				w.persist(probeCtx,snapshot)
+				w.persist(snapshot)
 			}(group,proxy)
 		}
 	}
