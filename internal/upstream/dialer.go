@@ -43,19 +43,42 @@ type Proxy struct {
 	SelectionsInWindow int64
 }
 
-// Selector must return only a candidate owned by groupID.
+// Selector must return only a candidate owned by groupID and honor exclusions.
 type Selector interface {
 	Select(ctx context.Context, groupID string) (Proxy, error)
+}
+
+type AttemptObserver interface {
+	UpstreamAttemptFailed(ctx context.Context, groupID, proxyID string, err error)
+	UpstreamAttemptSucceeded(ctx context.Context, groupID, proxyID string)
+}
+
+type excludedProxyIDsKey struct{}
+
+// WithExcludedProxyIDs prevents a failed candidate from being selected again
+// during the same connection-establishment retry cycle.
+func WithExcludedProxyIDs(ctx context.Context, ids []string) context.Context {
+	copyIDs := append([]string(nil), ids...)
+	return context.WithValue(ctx, excludedProxyIDsKey{}, copyIDs)
+}
+
+func ExcludedProxyIDs(ctx context.Context) map[string]struct{} {
+	ids, _ := ctx.Value(excludedProxyIDsKey{}).([]string)
+	out := make(map[string]struct{}, len(ids))
+	for _, id := range ids { out[id] = struct{}{} }
+	return out
 }
 
 type Dialer struct {
 	Selector Selector
 	ConnectTimeout time.Duration
 	TLSConfig *tls.Config
+	MaxAttempts int
+	Observer AttemptObserver
 }
 
-// DialContext selects one upstream from the authenticated group and creates a
-// target tunnel. Retry/failover is deliberately owned by the rotation layer.
+// DialContext retries only while establishing a new upstream tunnel. Once this
+// method returns a connection, no payload has been replayed or retried.
 func (d *Dialer) DialContext(ctx context.Context, groupID, network, address string) (net.Conn, error) {
 	if d == nil || d.Selector == nil { return nil, ErrNoCandidate }
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
@@ -69,9 +92,34 @@ func (d *Dialer) DialContext(ctx context.Context, groupID, network, address stri
 	if portErr != nil || portNumber < 1 || portNumber > 65535 {
 		return nil, errors.New("invalid target port")
 	}
-	p, err := d.Selector.Select(ctx, groupID)
-	if err != nil { return nil, err }
-	if p.ID == "" || p.Host == "" || p.Port == 0 { return nil, errors.New("selected upstream has incomplete address") }
+	attempts := d.MaxAttempts
+	if attempts <= 0 { attempts = 3 }
+	excluded := make([]string, 0, attempts)
+	var lastErr error
+	for attempt := 0; attempt < attempts; attempt++ {
+		if err := ctx.Err(); err != nil { return nil, err }
+		attemptCtx := WithExcludedProxyIDs(ctx, excluded)
+		p, selectErr := d.Selector.Select(attemptCtx, groupID)
+		if selectErr != nil {
+			if lastErr != nil { return nil, fmt.Errorf("all upstream attempts failed: %w", lastErr) }
+			return nil, selectErr
+		}
+		if p.ID == "" || p.GroupID != groupID || p.Host == "" || p.Port == 0 {
+			return nil, errors.New("selector returned an invalid or cross-group upstream")
+		}
+		conn, dialErr := d.dialSelected(attemptCtx, p, address)
+		if dialErr == nil {
+			if d.Observer != nil { d.Observer.UpstreamAttemptSucceeded(ctx, groupID, p.ID) }
+			return conn, nil
+		}
+		lastErr = dialErr
+		excluded = append(excluded, p.ID)
+		if d.Observer != nil { d.Observer.UpstreamAttemptFailed(ctx, groupID, p.ID, dialErr) }
+	}
+	return nil, fmt.Errorf("upstream connection failed after %d attempts: %w", len(excluded), lastErr)
+}
+
+func (d *Dialer) dialSelected(ctx context.Context, p Proxy, address string) (net.Conn, error) {
 	switch strings.ToLower(p.Protocol) {
 	case "socks5":
 		return d.dialSOCKS5(ctx, p, address)
