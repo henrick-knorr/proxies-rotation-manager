@@ -76,3 +76,27 @@ func TestPolicyUpdateCallsRuntimeHook(t *testing.T) {
 	rec:=apiRequest(server,token,"PUT","/api/v1/groups/"+group.ID+"/policy",body)
 	if rec.Code!=http.StatusOK||!called{t.Fatalf("policy update status=%d hook=%v body=%s",rec.Code,called,rec.Body.String())}
 }
+
+func TestGroupStatsReportsProxyHealthAndCredentialCounts(t *testing.T) {
+	server,token:=testServer(t)
+	group,err:=server.store.CreateGroup(context.Background(),"stats-group","")
+	if err!=nil{t.Fatal(err)}
+	if _,err:=server.store.CreateCredential(context.Background(),group.ID,"stats-user","$argon2id$test","stats");err!=nil{t.Fatal(err)}
+	proxy,err:=storage.ParseProxyRecord("socks5://user:secret@127.0.0.1:1080",group.ID)
+	if err!=nil{t.Fatal(err)}
+	if _,err:=server.store.CreateProxy(context.Background(),proxy);err!=nil{t.Fatal(err)}
+	rec:=apiRequest(server,token,"GET","/api/v1/groups/"+group.ID+"/stats","")
+	if rec.Code!=http.StatusOK{t.Fatalf("stats status=%d body=%s",rec.Code,rec.Body.String())}
+	var stats map[string]any
+	if err:=json.Unmarshal(rec.Body.Bytes(),&stats);err!=nil{t.Fatal(err)}
+	for key,want:=range map[string]float64{
+		"proxies_total":1,
+		"proxies_enabled":1,
+		"proxies_unknown":1,
+		"credentials_total":1,
+		"credentials_enabled":1,
+	} {
+		if got:=stats[key];got!=want{t.Fatalf("%s=%v want=%v; body=%s",key,got,want,rec.Body.String())}
+	}
+	if stats["group_id"]!=group.ID{t.Fatalf("wrong group in stats: %v",stats["group_id"])}
+}
