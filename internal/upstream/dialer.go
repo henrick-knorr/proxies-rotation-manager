@@ -359,6 +359,11 @@ type bufferedConn struct {
 
 func (c *bufferedConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
 
+func (c *bufferedConn) CloseWrite() error {
+	if closer,ok:=c.Conn.(interface{CloseWrite() error});ok{return closer.CloseWrite()}
+	return nil
+}
+
 // ParseProxyURL accepts only protocols with a native dialer implementation.
 func ParseProxyURL(raw string) (Proxy, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
