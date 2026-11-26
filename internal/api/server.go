@@ -36,6 +36,7 @@ func (s *Server) Handler()http.Handler {
 	mux.Handle("GET /api/v1/groups",s.protect(http.HandlerFunc(s.listGroups)))
 	mux.Handle("POST /api/v1/groups",s.protect(http.HandlerFunc(s.createGroup)))
 	mux.Handle("GET /api/v1/groups/{id}",s.protect(http.HandlerFunc(s.getGroup)))
+	mux.Handle("PATCH /api/v1/groups/{id}",s.protect(http.HandlerFunc(s.updateGroup)))
 	mux.Handle("POST /api/v1/groups/{id}/credentials",s.protect(http.HandlerFunc(s.createCredential)))
 	mux.Handle("PATCH /api/v1/credentials/{id}",s.protect(http.HandlerFunc(s.updateCredential)))
 	mux.Handle("DELETE /api/v1/credentials/{id}",s.protect(http.HandlerFunc(s.deleteCredential)))
@@ -89,6 +90,14 @@ func (s *Server) getGroup(w http.ResponseWriter,r *http.Request) {
 	group,err:=s.store.GetGroup(r.Context(),r.PathValue("id"))
 	if err!=nil{writeError(w,http.StatusNotFound,"group not found");return}
 	writeJSON(w,http.StatusOK,group)
+}
+
+func (s *Server) updateGroup(w http.ResponseWriter,r *http.Request) {
+	var request struct{Enabled *bool `json:"enabled"`}
+	if !decodeJSON(w,r,&request){return}
+	if request.Enabled==nil{writeError(w,http.StatusBadRequest,"enabled is required");return}
+	if err:=s.store.SetGroupEnabled(r.Context(),r.PathValue("id"),*request.Enabled);err!=nil{writeError(w,http.StatusNotFound,"group not found");return}
+	writeJSON(w,http.StatusOK,map[string]bool{"enabled":*request.Enabled})
 }
 
 func (s *Server) createCredential(w http.ResponseWriter,r *http.Request) {
