@@ -113,6 +113,9 @@ func (s *Server) handle(parent context.Context, client net.Conn) error {
 	if err != nil {
 		return err
 	}
+	// Handshake deadlines must not expire a client while a slower upstream
+	// connection attempt or bounded failover is still in progress.
+	_ = client.SetDeadline(time.Time{})
 	if s.Limiter != nil {
 		release, allowed := s.Limiter.Acquire(groupID)
 		if !allowed {
@@ -130,7 +133,6 @@ func (s *Server) handle(parent context.Context, client net.Conn) error {
 	if err := writeReply(client, repSucceeded, upstream.LocalAddr()); err != nil {
 		return err
 	}
-	_ = client.SetDeadline(time.Time{})
 	return relay(client, upstream, s.RelayTimeout)
 }
 
