@@ -61,7 +61,7 @@ Credential creation returns a generated or supplied secret once. Later reads nev
 - POST /api/v1/groups/{groupID}/proxies/import/preview (implemented: URI preview only)
 - GET /api/v1/groups/{groupID}/stats (implemented: summary counts)
 
-The implemented preview accepts up to 500 URI lines (`socks5://`, `http://`, `https://`), ignores blank and comment lines, validates each URI, detects duplicates against the target group and within the submitted batch, and returns only non-secret parsed fields. Preview is read-only. Atomic commit, preview-token binding, CSV parsing, row selection, and update-existing behavior are not implemented yet.
+The implemented preview accepts up to 500 URI lines (`socks5://`, `http://`, `https://`), ignores blank and comment lines, validates each URI, detects duplicates against the target group and within the submitted batch, and returns only non-secret parsed fields. Preview is read-only. `POST /api/v1/groups/{groupID}/proxies/import` commits URI lines atomically (1–500 input lines); blank/comment lines are ignored and any invalid URI or duplicate in the batch or existing group rejects the entire transaction. The response returns created proxy IDs. Preview-token binding, CSV parsing, row selection, and update-existing behavior are not implemented yet.
 
 ### Policies, health, and operations
 - GET /api/v1/groups/{groupID}/stats (implemented: group status, proxy enabled/disabled and health counts, credential enabled/disabled counts)
