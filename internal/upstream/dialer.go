@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -53,6 +54,11 @@ type AttemptObserver interface {
 	UpstreamAttemptSucceeded(ctx context.Context, groupID, proxyID string)
 }
 
+type ConnectionTracker interface {
+	ConnectionOpened(groupID,proxyID string)
+	ConnectionClosed(groupID,proxyID string)
+}
+
 type stickyIdentityKey struct{}
 
 // WithStickyIdentity attaches a stable, non-secret identity to a connection
@@ -90,6 +96,7 @@ type Dialer struct {
 	AttemptsForGroup func(ctx context.Context,groupID string) int
 	ConnectTimeoutForGroup func(ctx context.Context,groupID string) time.Duration
 	Observer AttemptObserver
+	Tracker ConnectionTracker
 }
 
 // DialContext retries only while establishing a new upstream tunnel. Once this
@@ -132,6 +139,10 @@ func (d *Dialer) DialContext(ctx context.Context, groupID, network, address stri
 		conn, dialErr := attemptDialer.dialSelected(attemptCtx, p, address)
 		if dialErr == nil {
 			if d.Observer != nil { d.Observer.UpstreamAttemptSucceeded(ctx, groupID, p.ID) }
+			if d.Tracker != nil {
+				d.Tracker.ConnectionOpened(groupID,p.ID)
+				conn=&trackedConn{Conn:conn,tracker:d.Tracker,groupID:groupID,proxyID:p.ID}
+			}
 			return conn, nil
 		}
 		lastErr = dialErr
@@ -320,6 +331,25 @@ func (d *Dialer) dialHTTP(ctx context.Context, p Proxy, target string, secure bo
 	}
 	ok = true
 	return &bufferedConn{Conn: conn, reader: reader}, nil
+}
+
+type trackedConn struct {
+	net.Conn
+	tracker ConnectionTracker
+	groupID string
+	proxyID string
+	closeOnce sync.Once
+}
+
+func (c *trackedConn) Close() error {
+	err:=c.Conn.Close()
+	c.closeOnce.Do(func(){c.tracker.ConnectionClosed(c.groupID,c.proxyID)})
+	return err
+}
+
+func (c *trackedConn) CloseWrite() error {
+	if closer,ok:=c.Conn.(interface{CloseWrite() error});ok{return closer.CloseWrite()}
+	return nil
 }
 
 type bufferedConn struct {
