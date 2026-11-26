@@ -222,7 +222,7 @@ func (s *Store) CreateProxy(ctx context.Context,p ProxyRecord)(string,error) {
 func (s *Store) ListGroupProxies(ctx context.Context,groupID string,window time.Duration)([]upstream.Proxy,error) {
 	if groupID==""{return nil,errors.New("group ID is required")}
 	if window<=0{window=15*time.Minute}
-	cutoff:=time.Now().Add(-window).UTC().Format(time.RFC3339Nano)
+	cutoff:=formatSortableTime(time.Now().Add(-window))
 	rows,err:=s.db.QueryContext(ctx,"SELECT p.id,p.group_id,p.protocol,p.host,p.port,p.auth_username,p.auth_password_ciphertext,p.enabled,p.weight,p.max_connections,COALESCE(h.state,'unknown'),(SELECT COUNT(*) FROM proxy_selection_events e WHERE e.group_id=p.group_id AND e.proxy_id=p.id AND e.selected_at>=?) FROM upstream_proxies p JOIN groups g ON g.id=p.group_id LEFT JOIN proxy_health h ON h.proxy_id=p.id WHERE p.group_id=? AND g.enabled=1 ORDER BY p.id",cutoff,groupID)
 	if err!=nil{return nil,err}
 	defer rows.Close()
@@ -255,11 +255,15 @@ func (s *Store) ListGroupProxies(ctx context.Context,groupID string,window time.
 }
 
 func (s *Store) RecordSelection(ctx context.Context,groupID,proxyID,result,failureCategory string)error{
-	_,err:=s.db.ExecContext(ctx,"INSERT INTO proxy_selection_events(group_id,proxy_id,selected_at,result,failure_category) VALUES(?,?,?,?,?)",groupID,proxyID,time.Now().UTC().Format(time.RFC3339Nano),result,failureCategory)
+	_,err:=s.db.ExecContext(ctx,"INSERT INTO proxy_selection_events(group_id,proxy_id,selected_at,result,failure_category) VALUES(?,?,?,?,?)",groupID,proxyID,formatSortableTime(time.Now()),result,failureCategory)
 	return err
 }
 
 func boolInt(value bool)int{if value{return 1};return 0}
+
+func formatSortableTime(value time.Time)string {
+	return value.UTC().Format("2006-01-02T15:04:05.000000000Z")
+}
 
 func ParseProxyRecord(raw,groupID string)(ProxyRecord,error){
 	p,err:=upstream.ParseProxyURL(raw);if err!=nil{return ProxyRecord{},err}
