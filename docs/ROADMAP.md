@@ -18,7 +18,7 @@ Exit criteria: specification and scope are agreed before runtime implementation 
 
 ## Phase 1 — Real gateway foundation
 
-Current progress: the authenticated SOCKS5 listener, SOCKS5/HTTP CONNECT/HTTPS adapters, group-aware rotation, bounded pre-relay failover, sticky identity, active tunnel tracking, global/per-group/per-upstream limits, SQLite schema and repositories, Argon2id credentials, AES-GCM upstream-secret storage, persisted health state, bounded live health probes, bearer-token management API, service entry point, Dockerfile, and Compose deployment have been committed. A protected per-group statistics endpoint, URI-based bulk proxy import preview, all-or-nothing URI import commit, and operator-triggered real upstream connectivity test endpoint are now implemented with regression tests. Preview-token binding is now implemented with one-time, 10-minute tokens; CSV parsing, row selection, richer import reconciliation, the React dashboard, subscription extensions, and OmniRoute guided setup remain outstanding. Protocol, storage, API, health, and selection tests are committed but have not yet been executed. A DevOps debugging/test handoff checklist is available in docs/DEVOPS_HANDOFF.md. The runtime has not been compiled or verified end-to-end in this environment.
+Current progress: the authenticated SOCKS5 listener, SOCKS5/HTTP CONNECT/HTTPS adapters, group-aware rotation, bounded pre-relay failover, sticky identity, active tunnel tracking, global/per-group/per-upstream limits, SQLite schema and repositories, Argon2id credentials, AES-GCM upstream-secret storage, persisted health state, bounded live health probes, bearer-token management API, service entry point, Dockerfile, and Compose deployment have been committed. A protected per-group statistics endpoint, URI-based bulk proxy import preview, all-or-nothing URI import commit, partial proxy endpoint/metadata editing, and operator-triggered real upstream connectivity test endpoint are now implemented with regression tests. Preview-token binding is now implemented with one-time, 10-minute tokens; CSV parsing, row selection, richer import reconciliation, the React dashboard, subscription extensions, and OmniRoute guided setup remain outstanding. Protocol, storage, API, health, and selection tests are committed but have not yet been executed. A DevOps debugging/test handoff checklist is available in docs/DEVOPS_HANDOFF.md. The runtime has not been compiled or verified end-to-end in this environment.
 
 - Implement Go service skeleton and configuration/bootstrap handling.
 - Implement SOCKS5 listener with mandatory inbound username/password authentication.
@@ -34,7 +34,7 @@ Exit criteria: a client reaches a real target through a configured upstream usin
 
 - Implement SQLite schema and versioned migrations.
 - Group CRUD and multiple inbound credentials per group.
-- Upstream proxy CRUD, enable/disable, tags, and group assignment.
+- [x] Upstream proxy create/read/update/delete, enable/disable, endpoint credential replacement, tags, metadata, and group ownership preservation.
 - [x] URI-based bulk import preview API with row-level validation, duplicate detection, and secret-safe output.
 - [x] Atomic bulk import commit for URI lines with duplicate rejection and all-or-nothing persistence.
 - [x] One-time preview-token binding with expiry and group ownership.
@@ -66,6 +66,7 @@ Exit criteria: strategy behavior is deterministic in tests; real connections rot
 - [x] Persisted per-proxy health detail API with redacted diagnostics.
 - [x] Per-group policy read API.
 - [x] Operator-triggered upstream protocol/CONNECT test with group timeout and secret-safe result.
+- [x] Partial proxy update API for endpoint, encrypted credentials, limits, tags, and operator metadata.
 - [x] Cancellation-safe health probe reservation and regression test.
 - [ ] Active tunnels, failover event history, latency metrics, and per-proxy usage.
 - Audit trail, secret redaction, diagnostic bundle, pause/resume, and drain controls.
