@@ -30,8 +30,10 @@ func (o *Observer) UpstreamAttemptFailed(ctx context.Context,groupID,proxyID str
 	if errors.Is(attemptErr,upstream.ErrProxyAuth){category="upstream_authentication"}
 	snapshot:=o.Monitor.ReportFailure(groupID,proxyID,category,"upstream connection establishment failed",o.clock())
 	if o.Persistence!=nil {
-		_ = o.Persistence.SaveHealthSnapshot(ctx,snapshot)
-		_ = o.Persistence.RecordSelection(ctx,groupID,proxyID,"failed",category)
+		persistCtx,cancel:=context.WithTimeout(context.Background(),2*time.Second)
+		defer cancel()
+		_ = o.Persistence.SaveHealthSnapshot(persistCtx,snapshot)
+		_ = o.Persistence.RecordSelection(persistCtx,groupID,proxyID,"failed",category)
 	}
 }
 
@@ -39,7 +41,9 @@ func (o *Observer) UpstreamAttemptSucceeded(ctx context.Context,groupID,proxyID 
 	if o==nil||o.Monitor==nil{return}
 	snapshot:=o.Monitor.ReportSuccess(groupID,proxyID,o.clock())
 	if o.Persistence!=nil {
-		_ = o.Persistence.SaveHealthSnapshot(ctx,snapshot)
-		_ = o.Persistence.RecordSelection(ctx,groupID,proxyID,"connected","")
+		persistCtx,cancel:=context.WithTimeout(context.Background(),2*time.Second)
+		defer cancel()
+		_ = o.Persistence.SaveHealthSnapshot(persistCtx,snapshot)
+		_ = o.Persistence.RecordSelection(persistCtx,groupID,proxyID,"connected","")
 	}
 }
