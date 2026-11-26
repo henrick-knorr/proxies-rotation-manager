@@ -58,6 +58,7 @@ Credential creation returns a generated or supplied secret once. Later reads nev
 - POST /api/v1/groups/{groupID}/proxies (implemented)
 - PATCH /api/v1/proxies/{proxyID} (implemented: enable/disable)
 - DELETE /api/v1/proxies/{proxyID} (implemented)
+- POST /api/v1/proxies/{proxyID}/test (implemented: real protocol negotiation and CONNECT probe to configured `HEALTH_PROBE_TARGET`; reports safe status/latency only)
 - POST /api/v1/groups/{groupID}/proxies/import/preview (implemented: secret-safe URI preview and one-time token)
 - POST /api/v1/groups/{groupID}/proxies/import (implemented: atomic commit of preview token)
 - GET /api/v1/groups/{groupID}/stats (implemented: summary counts)
@@ -68,6 +69,7 @@ The implemented preview accepts up to 500 URI lines (`socks5://`, `http://`, `ht
 - GET /api/v1/groups/{groupID}/stats (implemented: group status, proxy enabled/disabled and health counts, credential enabled/disabled counts)
 - GET /api/v1/groups/{groupID}/health (implemented: persisted per-proxy state, failure counters, timestamps, cooldown, and redacted diagnostics)
 - GET /api/v1/groups/{groupID}/policy (implemented)
+- POST /api/v1/proxies/{proxyID}/test (implemented: explicit upstream connectivity test)
 - PUT /api/v1/groups/{groupID}/policy
 - POST /api/v1/groups/{groupID}/health/check
 - GET /api/v1/connections/active
@@ -75,7 +77,7 @@ The implemented preview accepts up to 500 URI lines (`socks5://`, `http://`, `ht
 - GET /api/v1/stats/groups/{groupID}
 - GET /api/v1/audit
 
-Use pagination, bounded filters, request-size limits, consistent validation errors, and stable opaque IDs. Never expose arbitrary SQL, filesystem paths, or secrets in URLs.
+The proxy test endpoint loads the encrypted upstream secret only for the internal dial operation, uses the group health timeout, and never serializes credentials or raw dial errors. It is unavailable unless a probe target and real upstream dialer are configured.\n\nUse pagination, bounded filters, request-size limits, consistent validation errors, and stable opaque IDs. Never expose arbitrary SQL, filesystem paths, or secrets in URLs.
 
 ## Bulk import
 Accept pasted text and text/CSV uploads. Require a target group before commit. Support explicit parser selection or safe format detection with the detected format shown. Parse URI forms and documented colon-delimited formats, including bracketed IPv6 and URL-escaped credentials. Preview valid, invalid, duplicate, and skipped counts; allow row-level selection/correction. Never log raw import lines. Apply configurable file and row limits.
