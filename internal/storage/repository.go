@@ -85,6 +85,18 @@ type ProxySummary struct {
 	HealthState string `json:"health_state"`
 }
 
+
+type ProxyUpdate struct {
+	URI *string
+	Enabled *bool
+	Weight *int
+	MaxConnections *int
+	Tags *[]string
+	Provider *string
+	Region *string
+	Notes *string
+}
+
 type ProxyRecord struct {
 	ID string
 	GroupID string
@@ -567,4 +579,71 @@ func (s *Store) GetProxyForProbe(ctx context.Context, id string) (upstream.Proxy
 		clear(plain)
 	}
 	return p, nil
+}
+
+
+// UpdateProxy applies only fields explicitly supplied by an authenticated
+// management request. Endpoint replacement keeps the proxy in its current group.
+func (s *Store) UpdateProxy(ctx context.Context, id string, update ProxyUpdate) error {
+	var groupID string
+	if err := s.db.QueryRowContext(ctx, "SELECT group_id FROM upstream_proxies WHERE id=?", id).Scan(&groupID); err != nil {
+		return err
+	}
+	sets := make([]string, 0, 10)
+	args := make([]any, 0, 11)
+	if update.URI != nil {
+		record, err := ParseProxyRecord(*update.URI, groupID)
+		if err != nil { return err }
+		if record.Host == "" || record.Port == 0 || strings.ContainsAny(record.Host, "\x00\r\n\t /") {
+			return errors.New("invalid proxy endpoint")
+		}
+		var encrypted []byte
+		if record.Password != "" {
+			if s.secretBox == nil { return errors.New("secret encryption is not configured") }
+			encrypted, err = s.secretBox.Encrypt([]byte(record.Password))
+			if err != nil { return err }
+		}
+		sets = append(sets, "protocol=?", "host=?", "port=?", "auth_username=?", "auth_password_ciphertext=?")
+		args = append(args, record.Protocol, record.Host, int(record.Port), record.Username, encrypted)
+	}
+	if update.Enabled != nil {
+		sets = append(sets, "enabled=?")
+		args = append(args, boolInt(*update.Enabled))
+	}
+	if update.Weight != nil {
+		if *update.Weight < 0 || *update.Weight > 1000000 { return errors.New("proxy weight is outside allowed range") }
+		sets = append(sets, "weight=?")
+		args = append(args, *update.Weight)
+	}
+	if update.MaxConnections != nil {
+		if *update.MaxConnections < 0 || *update.MaxConnections > 1000000 { return errors.New("proxy connection limit is outside allowed range") }
+		sets = append(sets, "max_connections=?")
+		args = append(args, *update.MaxConnections)
+	}
+	if update.Tags != nil {
+		encoded, err := json.Marshal(*update.Tags)
+		if err != nil { return err }
+		sets = append(sets, "tags_json=?")
+		args = append(args, string(encoded))
+	}
+	for _, field := range []struct{name string; value *string}{
+		{"provider", update.Provider}, {"region", update.Region}, {"notes", update.Notes},
+	} {
+		if field.value != nil {
+			sets = append(sets, field.name+"=?")
+			args = append(args, strings.TrimSpace(*field.value))
+		}
+	}
+	if len(sets) == 0 { return errors.New("at least one proxy field must be supplied") }
+	sets = append(sets, "updated_at=?")
+	args = append(args, time.Now().UTC().Format(time.RFC3339Nano), id)
+	result, err := s.db.ExecContext(ctx, "UPDATE upstream_proxies SET "+strings.Join(sets, ",")+" WHERE id=?", args...)
+	if err != nil { return err }
+	changed, err := result.RowsAffected()
+	if err != nil { return err }
+	if changed == 0 { return sql.ErrNoRows }
+	if update.URI != nil || (update.Enabled != nil && *update.Enabled) {
+		_, err = s.db.ExecContext(ctx, "UPDATE proxy_health SET state='unknown',consecutive_failures=0,consecutive_successes=0,cooldown_until=NULL WHERE proxy_id=?", id)
+	}
+	return err
 }
