@@ -22,6 +22,7 @@ Run these from the repository root in a Go 1.23+ environment with module proxy a
 go mod tidy
 make fmt
 go test ./...
+go test -race ./...
 go vet ./...
 make build
 ```
@@ -110,7 +111,6 @@ Also test bad inbound credentials, disabled credentials, disabled groups, empty 
 
 - Embedded dashboard covers group and credential lifecycle, policy editing, proxy CRUD/import/test, health/usage, audit, gateway controls, secret-redacted diagnostics, and live active-tunnel inventory with establishment latency. Historical latency distributions and richer failover attribution remain outstanding.
 - Update-existing import reconciliation is not implemented. The dashboard parses URI-column or protocol/host/port CSV and supports selecting valid, non-duplicate rows before atomic commit.
-- No complete active-tunnel/failover event/latency/per-proxy usage dashboard.
 - No subscription source manager or OmniRoute guided setup; these remain optional extensions.
 - Global pause/resume/status and bounded drain controls are implemented. Drain is global to the single gateway process; successful drain leaves admission paused, while timeout closes remaining sockets. Per-group pause is not implemented.
 - A committed `go.sum` is not present at this checkpoint; generate and review it with `go mod tidy`.
