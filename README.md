@@ -34,9 +34,9 @@ Phase 1/2 runtime implementation is in progress. The repository now contains a s
 
 - One Docker image / one application container.
 - TCP 1080: authenticated SOCKS5 gateway.
-- TCP 8080: dashboard and management API.
-- Persistent SQLite database and configuration volume.
-- Proposed stack: Go gateway/API, React + TypeScript dashboard embedded into the Go application, SQLite persistence.
+- TCP 8080: bearer-token management API and local health endpoint (dashboard not yet implemented).
+- Persistent SQLite database volume plus a separately mounted encryption-key secret.
+- Planned dashboard stack: React + TypeScript embedded into the Go application.
 - No GitHub Actions or CI workflows are required.
 
 ## Core design constraints
