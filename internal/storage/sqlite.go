@@ -25,7 +25,7 @@ func Open(ctx context.Context, databasePath string) (*Store, error) {
 	if databasePath != ":memory:" && !strings.HasPrefix(databasePath, "file:") {
 		absolute, err := filepath.Abs(databasePath)
 		if err != nil { return nil, fmt.Errorf("resolve database path: %w", err) }
-		dsn = "file:" + url.PathEscape(absolute)
+		dsn = (&url.URL{Scheme:"file", Path:absolute}).String()
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil { return nil, fmt.Errorf("open SQLite database: %w", err) }
@@ -81,8 +81,12 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if current > schemaVersion { return fmt.Errorf("database schema version %d is newer than this binary supports (%d)", current, schemaVersion) }
 	if current == schemaVersion { return tx.Commit() }
 
-	if _, err := tx.ExecContext(ctx, schemaV1); err != nil {
-		return fmt.Errorf("apply schema migration v1: %w", err)
+	for _, statement := range strings.Split(schemaV1, ";") {
+		statement = strings.TrimSpace(statement)
+		if statement == "" { continue }
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("apply schema migration v1: %w", err)
+		}
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version, applied_at) VALUES(?, ?)", schemaVersion, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 		return fmt.Errorf("record schema migration: %w", err)
