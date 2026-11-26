@@ -154,9 +154,10 @@ type ActiveTunnel struct {
 	UpstreamAddress string `json:"upstream_address"`
 	ConnectedAt time.Time `json:"connected_at"`
 	DurationSeconds float64 `json:"duration_seconds"`
+	EstablishmentLatencyMS float64 `json:"establishment_latency_ms"`
 }
 
-func (s *Server) trackTunnel(client net.Conn, groupID, destination, upstreamAddress string) {
+func (s *Server) trackTunnel(client net.Conn, groupID, destination, upstreamAddress string, establishmentLatency time.Duration) {
 	s.activeMu.Lock()
 	defer s.activeMu.Unlock()
 	if s.tunnels == nil { s.tunnels = make(map[net.Conn]ActiveTunnel) }
@@ -165,6 +166,7 @@ func (s *Server) trackTunnel(client net.Conn, groupID, destination, upstreamAddr
 	s.tunnels[client] = ActiveTunnel{
 		GroupID:groupID, ClientAddress:clientAddress, Destination:destination,
 		UpstreamAddress:upstreamAddress, ConnectedAt:time.Now().UTC(),
+		EstablishmentLatencyMS:float64(establishmentLatency)/float64(time.Millisecond),
 	}
 }
 
@@ -232,7 +234,7 @@ func (s *Server) untrack(conn net.Conn) {
 func (s *Server) closeActive() {
 	s.activeMu.Lock()
 	defer s.activeMu.Unlock()
-	for conn:=range s.active{_ = conn.Close();delete(s.active,conn)}
+	for conn:=range s.active{_ = conn.Close();delete(s.active,conn);delete(s.tunnels,conn)}
 }
 
 func (s *Server) handle(parent context.Context, client net.Conn,releaseHandshake func()) error {
@@ -271,6 +273,7 @@ func (s *Server) handle(parent context.Context, client net.Conn,releaseHandshake
 		}
 		defer release()
 	}
+	connectStarted := time.Now()
 	upstream, err := s.Dialer.DialContext(ctx, groupID, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
 	if err != nil {
 		_ = writeReply(client, mapDialError(err), nil)
@@ -279,7 +282,7 @@ func (s *Server) handle(parent context.Context, client net.Conn,releaseHandshake
 	defer upstream.Close()
 	upstreamAddress := ""
 	if address := upstream.RemoteAddr(); address != nil { upstreamAddress = address.String() }
-	s.trackTunnel(client, groupID, net.JoinHostPort(host, strconv.Itoa(int(port))), upstreamAddress)
+	s.trackTunnel(client, groupID, net.JoinHostPort(host, strconv.Itoa(int(port))), upstreamAddress, time.Since(connectStarted))
 	defer s.untrackTunnel(client)
 	// The gateway does not expose the upstream proxy's local socket address
 	// as the target's bound address; return the protocol's unspecified address.
