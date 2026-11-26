@@ -131,7 +131,9 @@ func (m *Monitor) ReportSuccess(groupID, proxyID string, now time.Time) Snapshot
 func (m *Monitor) ShouldProbe(groupID, proxyID string, now time.Time) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	r, ok := m.records[recordKey(groupID, proxyID)]
+	key:=recordKey(groupID,proxyID)
+	if m.inFlight[key] { return false }
+	r, ok := m.records[key]
 	if !ok || r.State == Unknown { return true }
 	if r.State == Quarantined || r.State == Unhealthy { return !now.Before(r.CooldownUntil) }
 	return now.Sub(r.LastCheck) >= m.configLocked(groupID).CheckInterval
