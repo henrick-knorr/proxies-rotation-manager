@@ -431,3 +431,20 @@ func (s *Store) RotateCredentialSecret(ctx context.Context,id,passwordHash strin
 	n,_:=result.RowsAffected();if n==0{return sql.ErrNoRows}
 	return nil
 }
+
+
+func (s *Store) ValidateSecrets(ctx context.Context)error {
+	rows,err:=s.db.QueryContext(ctx,"SELECT id,auth_password_ciphertext FROM upstream_proxies WHERE auth_password_ciphertext IS NOT NULL AND length(auth_password_ciphertext)>0")
+	if err!=nil{return err}
+	defer rows.Close()
+	for rows.Next(){
+		var id string
+		var encrypted []byte
+		if err:=rows.Scan(&id,&encrypted);err!=nil{return err}
+		if s.secretBox==nil{return errors.New("upstream secrets exist but encryption key is not configured")}
+		plain,err:=s.secretBox.Decrypt(encrypted)
+		if err!=nil{return fmt.Errorf("stored upstream secret for proxy %s cannot be decrypted",id)}
+		clear(plain)
+	}
+	return rows.Err()
+}
