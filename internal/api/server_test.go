@@ -175,3 +175,20 @@ func TestGroupHealthReturnsPersistedProxyStateWithoutSecrets(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "top-secret") { t.Fatal("health response leaked upstream password") }
 }
+
+
+func TestGetGroupPolicyReturnsPersistedValues(t *testing.T) {
+	server, token := testServer(t)
+	group, err := server.store.CreateGroup(context.Background(), "policy-read", "")
+	if err != nil { t.Fatal(err) }
+	rec := apiRequest(server, token, "GET", "/api/v1/groups/"+group.ID+"/policy", "")
+	if rec.Code != http.StatusOK { t.Fatalf("policy status=%d body=%s", rec.Code, rec.Body.String()) }
+	var policy map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &policy); err != nil { t.Fatal(err) }
+	if policy["group_id"] != group.ID || policy["strategy"] != "round_robin" {
+		t.Fatalf("unexpected policy response: %s", rec.Body.String())
+	}
+	if policy["max_attempts"] != float64(group.MaxAttempts) {
+		t.Fatalf("max_attempts=%v want=%d", policy["max_attempts"], group.MaxAttempts)
+	}
+}
