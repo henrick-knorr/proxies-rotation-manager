@@ -60,6 +60,7 @@ func run() error {
 	if err!=nil{return err}
 	defer store.Close()
 	store.SetSecretBox(secretBox)
+	if err:=store.ValidateSecrets(ctx);err!=nil{return fmt.Errorf("validate stored upstream secrets: %w",err)}
 
 	monitor:=health.NewMonitor()
 	selector:=rotation.NewSelector(store)
