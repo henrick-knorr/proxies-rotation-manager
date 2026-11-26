@@ -75,12 +75,13 @@ Exit criteria: strategy behavior is deterministic in tests; real connections rot
 - [x] Partial proxy update API for endpoint, encrypted credentials, limits, tags, and operator metadata.
 - [x] Cancellation-safe health probe reservation and regression test.
 - [x] Per-proxy connection-establishment usage and bounded recent selection-event history API.
-- [x] Authenticated active CONNECT tunnel inventory with group, client, destination, upstream endpoint, connected-at, live duration, and upstream establishment latency; dashboard refreshes every 15 seconds.\n- [ ] Historical latency distributions and richer failover attribution.
+- [x] Authenticated active CONNECT tunnel inventory with group, client, destination, upstream endpoint, connected-at, live duration, and upstream establishment latency; dashboard refreshes every 15 seconds.
+- [ ] Historical latency distributions and richer failover attribution.
 - [x] Per-proxy usage API with bounded-window attempt/success/failure totals and latest 100 events.
 - [x] Secret-safe management mutation audit API (method/resource/status only).
 - [x] Secret-safe management mutation audit API with bounded query and configurable retention.
 - [x] Authenticated, bounded diagnostic bundle with proxy/health/policy context and explicit credential/secret redactions; dashboard download control.
-- [ ] Active tunnel inventory, latency metrics, and richer failover attribution.
+
 - [x] Global gateway pause/resume/status and bounded drain API, with embedded dashboard controls.
 
 Exit criteria: all core management operations are available in the UI and reflect persisted/live service state.
