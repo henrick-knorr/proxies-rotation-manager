@@ -533,3 +533,38 @@ func (s *Store) PruneSelectionEvents(ctx context.Context,retention time.Duration
 	if err!=nil{return 0,err}
 	return result.RowsAffected()
 }
+
+
+// GetProxyForProbe loads one proxy, including its decrypted upstream secret,
+// for an explicit operator-triggered connectivity test. Callers must never
+// serialize the returned upstream.Proxy value.
+func (s *Store) GetProxyForProbe(ctx context.Context, id string) (upstream.Proxy, error) {
+	var p upstream.Proxy
+	var port, enabled, weight, maxConnections int
+	var encrypted []byte
+	err := s.db.QueryRowContext(ctx, `SELECT id,group_id,protocol,host,port,auth_username,
+		auth_password_ciphertext,enabled,weight,max_connections
+		FROM upstream_proxies WHERE id=?`, id).Scan(
+		&p.ID, &p.GroupID, &p.Protocol, &p.Host, &port, &p.Username,
+		&encrypted, &enabled, &weight, &maxConnections,
+	)
+	if err != nil {
+		return upstream.Proxy{}, err
+	}
+	p.Port = uint16(port)
+	p.Enabled = enabled == 1
+	p.Weight = weight
+	p.MaxConnections = maxConnections
+	if len(encrypted) > 0 {
+		if s.secretBox == nil {
+			return upstream.Proxy{}, errors.New("secret decryption key is not configured")
+		}
+		plain, err := s.secretBox.Decrypt(encrypted)
+		if err != nil {
+			return upstream.Proxy{}, errors.New("upstream secret could not be decrypted")
+		}
+		p.Password = string(plain)
+		clear(plain)
+	}
+	return p, nil
+}
