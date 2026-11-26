@@ -1,0 +1,80 @@
+# Data Model and Management API
+
+This document defines first-release logical entities and API boundaries. SQL details may evolve, but the invariants are required.
+
+## Core entities
+- **Group:** stable ID, unique name, description, enabled flag, validated per-group policy, created/updated timestamps.
+- **Inbound credential:** ID, group ID, label, username, password hash, enabled flag, creation/last-used/optional expiry timestamps. Multiple independently revocable credentials may map to one group. A raw inbound password is never stored or returned after creation.
+- **Upstream proxy:** ID, protocol, host, port, optional auth username, encrypted auth password, enabled flag, tags, optional provider/region/notes, timestamps. Secret fields are never returned by normal list/detail APIs.
+- **Group membership:** in the first release, each upstream belongs to exactly one group. Keep the schema evolvable to many-to-many membership, but do not enable cross-group sharing until isolation and accounting are designed.
+- **Proxy health:** proxy ID, health and administrative states, last probe/success timestamps, consecutive failure/success counts, proxy-connect and egress latency, cooldown expiry, failure category, redacted diagnostic.
+- **Connection aggregates/events:** attempts, successes, failures, selected proxy, failovers, start/end times and redacted failure categories. Use bounded retention and aggregates; never store tunnel payloads or credentials.
+- **Audit event:** actor, action, target type/ID, timestamp, and redacted before/after summaries.
+- **Application settings:** non-secret settings in SQLite; encryption keys and bootstrap secrets supplied externally.
+
+## Required invariants
+1. Every inbound credential maps to exactly one group.
+2. Disabled credentials and disabled groups cannot authenticate.
+3. A credential authenticated into group A can never select a proxy in group B.
+4. There is no implicit/default group.
+5. Disabled, unhealthy, quarantined, or connection-capped proxies cannot be selected.
+6. Secrets are omitted from list/detail, import preview, audit, and errors unless a deliberate secret export is explicitly requested.
+7. Migrations are versioned. A failed migration fails startup rather than leaving a partially upgraded service.
+
+## REST API
+Management endpoints are versioned under /api/v1 and require dashboard/admin authentication or a separately scoped API token. SOCKS5 credentials are not dashboard credentials.
+
+### Authentication and system
+- POST /api/v1/auth/login
+- POST /api/v1/auth/logout
+- GET /api/v1/me
+- GET /api/v1/system/health
+- GET /api/v1/system/version
+
+### Groups and inbound credentials
+- GET /api/v1/groups
+- POST /api/v1/groups
+- GET /api/v1/groups/{groupID}
+- PATCH /api/v1/groups/{groupID}
+- DELETE /api/v1/groups/{groupID} (only when safe; otherwise disable/archive)
+- POST /api/v1/groups/{groupID}/credentials
+- PATCH /api/v1/credentials/{credentialID}
+- POST /api/v1/credentials/{credentialID}/rotate-secret
+- DELETE /api/v1/credentials/{credentialID}
+
+Credential creation returns a generated or supplied secret once. Later reads never return it.
+
+### Proxies and imports
+- GET /api/v1/proxies?group_id=...
+- POST /api/v1/proxies
+- GET /api/v1/proxies/{proxyID}
+- PATCH /api/v1/proxies/{proxyID}
+- DELETE /api/v1/proxies/{proxyID}
+- POST /api/v1/proxies/import/preview
+- POST /api/v1/proxies/import/commit
+- POST /api/v1/proxies/{proxyID}/test
+
+Import preview returns row number, parsed non-secret fields, validation result, duplicate status, and safe error text. Commit requires a preview token or equivalent validated payload so committed rows match the reviewed preview. Support skip-duplicates and explicit update-existing modes; never overwrite credentials unexpectedly.
+
+### Policies, health, and operations
+- GET /api/v1/groups/{groupID}/policy
+- PUT /api/v1/groups/{groupID}/policy
+- GET /api/v1/groups/{groupID}/health
+- POST /api/v1/groups/{groupID}/health/check
+- GET /api/v1/connections/active
+- GET /api/v1/stats/summary
+- GET /api/v1/stats/groups/{groupID}
+- GET /api/v1/audit
+
+Use pagination, bounded filters, request-size limits, consistent validation errors, and stable opaque IDs. Never expose arbitrary SQL, filesystem paths, or secrets in URLs.
+
+## Bulk import
+Accept pasted text and text/CSV uploads. Require a target group before commit. Support explicit parser selection or safe format detection with the detected format shown. Parse URI forms and documented colon-delimited formats, including bracketed IPv6 and URL-escaped credentials. Preview valid, invalid, duplicate, and skipped counts; allow row-level selection/correction. Never log raw import lines. Apply configurable file and row limits.
+
+## Persistence and concurrency
+SQLite is appropriate for the single-node first release. Enable WAL, foreign keys, busy timeout, and indexes for credential lookup, group membership, and health eligibility. Keep write transactions short; never hold a transaction while dialing or relaying network connections.
+
+Active tunnel counts are in-memory concurrency-safe state and are reset/reconciled at process start. Persist aggregate statistics periodically or asynchronously. A crash must not leave phantom active connections.
+
+## Compatibility
+Version the API from the first release. Reject unknown policy values instead of silently coercing them. Return structured validation errors suitable for inline dashboard display.
