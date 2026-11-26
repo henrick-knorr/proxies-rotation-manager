@@ -118,7 +118,8 @@ func run() error {
 		Authenticator:&auth.Authenticator{Repository:auth.SQLiteCredentialRepository{Store:store}},
 		Dialer:outbound,Limiter:limiter,
 		AuthGuard:limits.NewAuthRateLimiter(envInt("AUTH_FAILURES_PER_MINUTE",10),time.Minute,envDuration("AUTH_BLOCK_DURATION",5*time.Minute)),
-		HandshakeTimeout:10*time.Second,RelayTimeout:envDuration("RELAY_IDLE_TIMEOUT",5*time.Minute),
+		HandshakeTimeout:10*time.Second,MaxConcurrentHandshakes:envInt("MAX_CONCURRENT_HANDSHAKES",256),
+		RelayTimeout:envDuration("RELAY_IDLE_TIMEOUT",5*time.Minute),
 	}
 	socksAddress:=env("SOCKS5_LISTEN_ADDR",":1080")
 	socksListener,err:=net.Listen("tcp",socksAddress)
