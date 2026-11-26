@@ -469,3 +469,11 @@ func (s *Store) ValidateSecrets(ctx context.Context)error {
 	}
 	return rows.Err()
 }
+
+
+func (s *Store) PruneSelectionEvents(ctx context.Context,retention time.Duration)(int64,error) {
+	if retention<24*time.Hour{retention=30*24*time.Hour}
+	result,err:=s.db.ExecContext(ctx,"DELETE FROM proxy_selection_events WHERE selected_at<?",formatSortableTime(time.Now().Add(-retention)))
+	if err!=nil{return 0,err}
+	return result.RowsAffected()
+}
