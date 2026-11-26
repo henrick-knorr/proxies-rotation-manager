@@ -93,7 +93,7 @@ func TestRejectsNoAuthenticationMethod(t *testing.T) {
 	defer left.Close()
 	defer right.Close()
 	done := make(chan error, 1)
-	go func(){ _, err := server.authenticate(context.Background(), left); done <- err }()
+	go func(){ _, _, err := server.authenticate(context.Background(), left); done <- err }()
 	_, _ = right.Write([]byte{version5, 1, methodNoAuth})
 	var reply [2]byte
 	if _, err := io.ReadFull(right, reply[:]); err != nil { t.Fatal(err) }
