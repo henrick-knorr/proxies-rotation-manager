@@ -286,8 +286,11 @@ func (s *Server) previewProxyImport(w http.ResponseWriter,r *http.Request) {
 	if _,err:=s.store.GetGroup(r.Context(),groupID);err!=nil{writeError(w,http.StatusNotFound,"group not found");return}
 	existing,err:=s.store.ListGroupProxiesSummary(r.Context(),groupID)
 	if err!=nil{writeError(w,http.StatusInternalServerError,"could not load existing proxies");return}
-	byEndpoint:=make(map[string]storage.ProxySummary,len(existing))
-	for _,p:=range existing {byEndpoint[proxyImportEndpointKey(p.Protocol,p.Host,p.Port)]=p}
+	byEndpoint:=make(map[string][]storage.ProxySummary,len(existing))
+	for _,p:=range existing {
+		key:=proxyImportEndpointKey(p.Protocol,p.Host,p.Port)
+		byEndpoint[key]=append(byEndpoint[key],p)
+	}
 	seen:=make(map[string]bool,len(request.Lines))
 	rows:=make([]proxyImportRow,0,len(request.Lines))
 	records:=make([]storage.ProxyRecord,0,len(request.Lines))
@@ -303,16 +306,22 @@ func (s *Server) previewProxyImport(w http.ResponseWriter,r *http.Request) {
 		endpointKey:=proxyImportEndpointKey(record.Protocol,record.Host,record.Port)
 		if seen[endpointKey] {
 			row.Duplicate=true;row.Valid=true;row.Action="skip";duplicates++
-		} else if current,exists:=byEndpoint[endpointKey];exists {
-			row.Valid=true
-			if request.UpdateExisting {
-				row.Action="update";row.ProxyID=current.ID
-				updates=append(updates,storage.ProxyImportUpdate{ID:current.ID,ExpectedProtocol:current.Protocol,ExpectedHost:current.Host,ExpectedPort:current.Port,ExpectedUsername:current.Username,Record:record})
-				valid++;updated++
-			} else {
-				row.Duplicate=true;row.Action="skip";duplicates++
-			}
+		} else if matches:=byEndpoint[endpointKey];len(matches)>0 {
 			seen[endpointKey]=true
+			if len(matches)>1 {
+				row.Error="ambiguous existing endpoint; resolve duplicate entries manually"
+				invalid++
+			} else {
+				row.Valid=true
+				if request.UpdateExisting {
+					current:=matches[0]
+					row.Action="update";row.ProxyID=current.ID
+					updates=append(updates,storage.ProxyImportUpdate{ID:current.ID,ExpectedProtocol:current.Protocol,ExpectedHost:current.Host,ExpectedPort:current.Port,ExpectedUsername:current.Username,Record:record})
+					valid++;updated++
+				} else {
+					row.Duplicate=true;row.Action="skip";duplicates++
+				}
+			}
 		} else {
 			row.Valid=true;row.Action="create";valid++;seen[endpointKey]=true;records=append(records,record)
 		}
