@@ -49,9 +49,14 @@ type Dialer interface {
 	DialContext(ctx context.Context, groupID, network, address string) (net.Conn, error)
 }
 
+type ConnectionLimiter interface {
+	Acquire(groupID string) (release func(), allowed bool)
+}
+
 type Server struct {
 	Authenticator Authenticator
 	Dialer        Dialer
+	Limiter       ConnectionLimiter
 	HandshakeTimeout time.Duration
 	// RelayTimeout is an idle timeout refreshed by successful reads and writes.
 	// Zero disables the relay idle timeout.
@@ -102,6 +107,14 @@ func (s *Server) handle(parent context.Context, client net.Conn) error {
 	host, port, err := readConnectRequest(client)
 	if err != nil {
 		return err
+	}
+	if s.Limiter != nil {
+		release, allowed := s.Limiter.Acquire(groupID)
+		if !allowed {
+			_ = writeReply(client, repNotAllowed, nil)
+			return errors.New("group or global connection limit reached")
+		}
+		defer release()
 	}
 	upstream, err := s.Dialer.DialContext(ctx, groupID, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
 	if err != nil {
