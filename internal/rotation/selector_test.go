@@ -86,3 +86,12 @@ func TestWeightedStrategyAndStickyIdentity(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	if first.ID != second.ID { t.Fatalf("sticky identity changed upstream: %s -> %s", first.ID, second.ID) }
 }
+
+func TestExcludedProxyIsSkippedForFailover(t *testing.T) {
+	source := &memoryCandidates{proxies:[]upstream.Proxy{candidate("a","g"), candidate("b","g")}}
+	s := NewSelector(source)
+	ctx := upstream.WithExcludedProxyIDs(context.Background(), []string{"a"})
+	got, err := s.Select(ctx, "g")
+	if err != nil { t.Fatal(err) }
+	if got.ID != "b" { t.Fatalf("selected failed/excluded proxy %q", got.ID) }
+}
