@@ -517,7 +517,7 @@ func TestGroupUsageReportsLatencyPercentilesAndRetryAttribution(t *testing.T) {
 		{"connected", "", 50*time.Millisecond, 2},
 		{"connected", "", 80*time.Millisecond, 1},
 	} {
-		if err := server.store.RecordSelectionDetailed(context.Background(), group.ID, proxyID, event.result, event.category, event.duration, event.attempt); err != nil { t.Fatal(err) }
+		if err := server.store.RecordSelectionDetailed(context.Background(), group.ID, proxyID, "chain-test-001", event.result, event.category, event.duration, event.attempt); err != nil { t.Fatal(err) }
 	}
 	rec := apiRequest(server, token, "GET", "/api/v1/groups/"+group.ID+"/usage?hours=24", "")
 	if rec.Code != http.StatusOK { t.Fatalf("usage status=%d body=%s", rec.Code, rec.Body.String()) }
@@ -525,7 +525,7 @@ func TestGroupUsageReportsLatencyPercentilesAndRetryAttribution(t *testing.T) {
 	for _, expected := range []string{
 		`"latency_samples":3`, `"average_latency_ms":83.33333333333333`,
 		`"p50_latency_ms":80`, `"p95_latency_ms":120`,
-		`"retry_attempts":1`, `"attempt_number":2`, `"duration_ms":50`,
+		`"retry_attempts":1`, `"attempt_number":2`, `"duration_ms":50`, `"failover_chains":1`, `"attempt_chain_id":"chain-test-001"`,
 		"upstream_timeout",
 	} {
 		if !strings.Contains(body, expected) { t.Fatalf("usage response missing %q: %s", expected, body) }
