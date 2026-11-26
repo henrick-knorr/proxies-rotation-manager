@@ -91,6 +91,7 @@ func (s *Server) Handler()http.Handler {
 	mux.Handle("DELETE /api/v1/proxies/{id}",s.protect(http.HandlerFunc(s.deleteProxy)))
 	mux.Handle("GET /api/v1/groups/{id}/stats",s.protect(http.HandlerFunc(s.groupStats)))
 	mux.Handle("GET /api/v1/groups/{id}/health",s.protect(http.HandlerFunc(s.groupHealth)))
+	mux.Handle("GET /api/v1/groups/{id}/policy",s.protect(http.HandlerFunc(s.getPolicy)))
 	mux.Handle("PUT /api/v1/groups/{id}/policy",s.protect(http.HandlerFunc(s.updatePolicy)))
 	return securityHeaders(mux)
 }
@@ -410,6 +411,25 @@ func (s *Server) groupHealth(w http.ResponseWriter,r *http.Request) {
 		})
 	}
 	writeJSON(w,http.StatusOK,map[string]any{"group_id":groupID,"proxies":result})
+}
+
+func (s *Server) getPolicy(w http.ResponseWriter,r *http.Request) {
+	group,err:=s.store.GetGroup(r.Context(),r.PathValue("id"))
+	if err!=nil{writeError(w,http.StatusNotFound,"group not found");return}
+	writeJSON(w,http.StatusOK,map[string]any{
+		"group_id":group.ID,
+		"strategy":group.RotationStrategy,
+		"sticky_ttl_seconds":int64(group.StickyTTL.Seconds()),
+		"least_used_window_seconds":int64(group.LeastUsedWindow.Seconds()),
+		"max_connections":group.MaxConnections,
+		"connect_timeout_seconds":int64(group.ConnectTimeout.Seconds()),
+		"max_attempts":group.MaxAttempts,
+		"health_interval_seconds":int64(group.HealthInterval.Seconds()),
+		"health_timeout_seconds":int64(group.HealthTimeout.Seconds()),
+		"failure_threshold":group.FailureThreshold,
+		"recovery_cooldown_seconds":int64(group.RecoveryCooldown.Seconds()),
+		"recovery_successes":group.RecoverySuccesses,
+	})
 }
 
 func (s *Server) updatePolicy(w http.ResponseWriter,r *http.Request) {
