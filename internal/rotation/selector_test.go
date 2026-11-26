@@ -95,3 +95,15 @@ func TestExcludedProxyIsSkippedForFailover(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	if got.ID != "b" { t.Fatalf("selected failed/excluded proxy %q", got.ID) }
 }
+
+func TestWeightedStrategyExcludesZeroWeight(t *testing.T) {
+	zero := candidate("zero","g"); zero.Weight = 0
+	positive := candidate("positive","g"); positive.Weight = 2
+	s := NewSelector(&memoryCandidates{proxies:[]upstream.Proxy{zero,positive}})
+	if err := s.SetPolicy("g", Policy{Strategy:Weighted}); err != nil { t.Fatal(err) }
+	for i:=0; i<20; i++ {
+		got, err := s.Select(context.Background(), "g")
+		if err != nil { t.Fatal(err) }
+		if got.ID != "positive" { t.Fatalf("zero-weight proxy was selected: %q", got.ID) }
+	}
+}
