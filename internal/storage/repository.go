@@ -62,17 +62,17 @@ type GroupPolicy struct {
 }
 
 type ProxySummary struct {
-	ID string
-	GroupID string
-	Protocol string
-	Host string
-	Port uint16
-	Username string
-	Enabled bool
-	Weight int
-	MaxConnections int
-	HealthState string
-	ActiveConnections int
+	ID string `json:"id"`
+	GroupID string `json:"group_id"`
+	Protocol string `json:"protocol"`
+	Host string `json:"host"`
+	Port uint16 `json:"port"`
+	Username string `json:"username"`
+	Enabled bool `json:"enabled"`
+	Weight int `json:"weight"`
+	MaxConnections int `json:"max_connections"`
+	HealthState string `json:"health_state"`
+	ActiveConnections int `json:"active_connections"`
 }
 
 type ProxyRecord struct {
