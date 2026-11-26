@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -259,21 +260,14 @@ func mapDialError(err error) byte {
 	if errors.As(err, &ne) && ne.Timeout() {
 		return repHostFail
 	}
-	if errors.Is(err, syscallECONNREFUSED) {
+	if errors.Is(err, syscall.ECONNREFUSED) {
 		return repRefused
 	}
-	if errors.Is(err, syscallENETUNREACH) {
+	if errors.Is(err, syscall.ENETUNREACH) {
 		return repNetworkFail
 	}
 	return repGeneralFail
 }
-
-// Variables keep platform-specific errno checks in one place and make the
-// protocol package portable across supported Go targets.
-var (
-	syscallECONNREFUSED = errors.New("connection refused")
-	syscallENETUNREACH  = errors.New("network is unreachable")
-)
 
 func relay(client, upstream net.Conn, timeout time.Duration) error {
 	if timeout > 0 {
