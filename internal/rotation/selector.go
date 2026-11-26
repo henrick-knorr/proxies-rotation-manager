@@ -93,6 +93,7 @@ func (s *Selector) Select(ctx context.Context, groupID string) (upstream.Proxy, 
 		// leak another group's upstream into this selection.
 		if _, skip := excluded[p.ID]; skip { continue }
 		if p.GroupID != groupID || p.ID == "" || !p.Enabled || !p.Healthy || p.Quarantined { continue }
+		if policy.Strategy == Weighted && p.Weight == 0 { continue }
 		if p.MaxConnections > 0 && p.ActiveConnections >= p.MaxConnections { continue }
 		eligible = append(eligible, p)
 	}
@@ -128,15 +129,13 @@ func selectWeighted(proxies []upstream.Proxy) (upstream.Proxy, error) {
 	var total int64
 	for _, p := range proxies {
 		weight := p.Weight
-		if weight == 0 { weight = 1 }
-		if weight < 0 || weight > 1000000 { return upstream.Proxy{}, fmt.Errorf("proxy %s has invalid weight", p.ID) }
+		if weight < 1 || weight > 1000000 { return upstream.Proxy{}, fmt.Errorf("proxy %s has invalid weight", p.ID) }
 		total += int64(weight)
 	}
 	if total <= 0 { return upstream.Proxy{}, ErrNoEligibleProxy }
 	pick := rand.Int63n(total)
 	for _, p := range proxies {
 		weight := p.Weight
-		if weight == 0 { weight = 1 }
 		pick -= int64(weight)
 		if pick < 0 { return p, nil }
 	}
