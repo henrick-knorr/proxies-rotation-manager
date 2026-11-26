@@ -47,6 +47,17 @@ type Credential struct {
 	GroupEnabled bool
 }
 
+type CredentialSummary struct {
+	ID string `json:"id"`
+	GroupID string `json:"group_id"`
+	Username string `json:"username"`
+	Label string `json:"label"`
+	Enabled bool `json:"enabled"`
+	CreatedAt time.Time `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at"`
+	ExpiresAt *time.Time `json:"expires_at"`
+}
+
 type GroupPolicy struct {
 	RotationStrategy string
 	StickyTTL time.Duration
@@ -391,4 +402,33 @@ func (s *Store) ListHealthGroups(ctx context.Context)([]health.GroupConfig,error
 		out=append(out,item)
 	}
 	return out,rows.Err()
+}
+
+
+func (s *Store) ListGroupCredentials(ctx context.Context,groupID string)([]CredentialSummary,error) {
+	rows,err:=s.db.QueryContext(ctx,"SELECT id,group_id,username,label,enabled,created_at,last_used_at,expires_at FROM inbound_credentials WHERE group_id=? ORDER BY created_at DESC",groupID)
+	if err!=nil{return nil,err}
+	defer rows.Close()
+	out:=make([]CredentialSummary,0)
+	for rows.Next(){
+		var item CredentialSummary
+		var enabled int
+		var created string
+		var lastUsed,expires sql.NullString
+		if err:=rows.Scan(&item.ID,&item.GroupID,&item.Username,&item.Label,&enabled,&created,&lastUsed,&expires);err!=nil{return nil,err}
+		item.Enabled=enabled==1
+		item.CreatedAt,_=time.Parse(time.RFC3339Nano,created)
+		if lastUsed.Valid{if parsed,e:=time.Parse(time.RFC3339Nano,lastUsed.String);e==nil{item.LastUsedAt=&parsed}}
+		if expires.Valid{if parsed,e:=time.Parse(time.RFC3339Nano,expires.String);e==nil{item.ExpiresAt=&parsed}}
+		out=append(out,item)
+	}
+	return out,rows.Err()
+}
+
+func (s *Store) RotateCredentialSecret(ctx context.Context,id,passwordHash string)error {
+	if passwordHash==""{return errors.New("password hash is required")}
+	result,err:=s.db.ExecContext(ctx,"UPDATE inbound_credentials SET password_hash=? WHERE id=?",passwordHash,id)
+	if err!=nil{return err}
+	n,_:=result.RowsAffected();if n==0{return sql.ErrNoRows}
+	return nil
 }
