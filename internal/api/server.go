@@ -1,0 +1,210 @@
+package api
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/security"
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/storage"
+)
+
+type Server struct {
+	store *storage.Store
+	adminToken string
+}
+
+func NewServer(store *storage.Store,adminToken string)(*Server,error) {
+	if store==nil{return nil,errors.New("API storage is required")}
+	if len(adminToken)<32{return nil,errors.New("admin API token must contain at least 32 characters")}
+	return &Server{store:store,adminToken:adminToken},nil
+}
+
+func (s *Server) Handler()http.Handler {
+	mux:=http.NewServeMux()
+	mux.HandleFunc("GET /healthz",s.healthz)
+	mux.Handle("GET /api/v1/groups",s.protect(http.HandlerFunc(s.listGroups)))
+	mux.Handle("POST /api/v1/groups",s.protect(http.HandlerFunc(s.createGroup)))
+	mux.Handle("GET /api/v1/groups/{id}",s.protect(http.HandlerFunc(s.getGroup)))
+	mux.Handle("POST /api/v1/groups/{id}/credentials",s.protect(http.HandlerFunc(s.createCredential)))
+	mux.Handle("PATCH /api/v1/credentials/{id}",s.protect(http.HandlerFunc(s.updateCredential)))
+	mux.Handle("DELETE /api/v1/credentials/{id}",s.protect(http.HandlerFunc(s.deleteCredential)))
+	mux.Handle("GET /api/v1/groups/{id}/proxies",s.protect(http.HandlerFunc(s.listProxies)))
+	mux.Handle("POST /api/v1/groups/{id}/proxies",s.protect(http.HandlerFunc(s.createProxy)))
+	mux.Handle("PATCH /api/v1/proxies/{id}",s.protect(http.HandlerFunc(s.updateProxy)))
+	mux.Handle("DELETE /api/v1/proxies/{id}",s.protect(http.HandlerFunc(s.deleteProxy)))
+	mux.Handle("PUT /api/v1/groups/{id}/policy",s.protect(http.HandlerFunc(s.updatePolicy)))
+	return securityHeaders(mux)
+}
+
+func (s *Server) protect(next http.Handler)http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		const prefix="Bearer "
+		header:=r.Header.Get("Authorization")
+		if !strings.HasPrefix(header,prefix){writeError(w,http.StatusUnauthorized,"unauthorized");return}
+		provided:=strings.TrimSpace(strings.TrimPrefix(header,prefix))
+		if subtle.ConstantTimeCompare([]byte(provided),[]byte(s.adminToken))!=1{writeError(w,http.StatusUnauthorized,"unauthorized");return}
+		next.ServeHTTP(w,r)
+	})
+}
+
+func securityHeaders(next http.Handler)http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		w.Header().Set("X-Content-Type-Options","nosniff")
+		w.Header().Set("Referrer-Policy","no-referrer")
+		w.Header().Set("Cache-Control","no-store")
+		next.ServeHTTP(w,r)
+	})
+}
+
+func (s *Server) healthz(w http.ResponseWriter,r *http.Request) {
+	writeJSON(w,http.StatusOK,map[string]string{"status":"ok"})
+}
+
+func (s *Server) listGroups(w http.ResponseWriter,r *http.Request) {
+	groups,err:=s.store.ListGroups(r.Context())
+	if err!=nil{writeError(w,http.StatusInternalServerError,"could not list groups");return}
+	writeJSON(w,http.StatusOK,groups)
+}
+
+func (s *Server) createGroup(w http.ResponseWriter,r *http.Request) {
+	var request struct{Name string `json:"name"`;Description string `json:"description"`}
+	if !decodeJSON(w,r,&request){return}
+	group,err:=s.store.CreateGroup(r.Context(),request.Name,request.Description)
+	if err!=nil{writeError(w,http.StatusBadRequest,"could not create group");return}
+	writeJSON(w,http.StatusCreated,group)
+}
+
+func (s *Server) getGroup(w http.ResponseWriter,r *http.Request) {
+	group,err:=s.store.GetGroup(r.Context(),r.PathValue("id"))
+	if err!=nil{writeError(w,http.StatusNotFound,"group not found");return}
+	writeJSON(w,http.StatusOK,group)
+}
+
+func (s *Server) createCredential(w http.ResponseWriter,r *http.Request) {
+	var request struct{
+		Username string `json:"username"`
+		Password string `json:"password"`
+		Label string `json:"label"`
+	}
+	if !decodeJSON(w,r,&request){return}
+	password:=request.Password
+	if password==""{
+		raw:=make([]byte,32)
+		if _,err:=rand.Read(raw);err!=nil{writeError(w,http.StatusInternalServerError,"could not generate credential");return}
+		password=base64.RawURLEncoding.EncodeToString(raw)
+	}
+	hash,err:=security.HashPassword(password)
+	if err!=nil{writeError(w,http.StatusBadRequest,"password must be at least 12 bytes");return}
+	credential,err:=s.store.CreateCredential(r.Context(),r.PathValue("id"),request.Username,hash,request.Label)
+	if err!=nil{writeError(w,http.StatusBadRequest,"could not create credential");return}
+	// The plaintext password is returned exactly once. It is never persisted.
+	writeJSON(w,http.StatusCreated,map[string]any{
+		"id":credential.ID,"group_id":credential.GroupID,"username":credential.Username,
+		"label":credential.Label,"password":password,
+	})
+}
+
+func (s *Server) updateCredential(w http.ResponseWriter,r *http.Request) {
+	var request struct{Enabled *bool `json:"enabled"`}
+	if !decodeJSON(w,r,&request){return}
+	if request.Enabled==nil{writeError(w,http.StatusBadRequest,"enabled is required");return}
+	if err:=s.store.SetCredentialEnabled(r.Context(),r.PathValue("id"),*request.Enabled);err!=nil{writeError(w,http.StatusNotFound,"credential not found");return}
+	writeJSON(w,http.StatusOK,map[string]bool{"enabled":*request.Enabled})
+}
+
+func (s *Server) deleteCredential(w http.ResponseWriter,r *http.Request) {
+	if err:=s.store.DeleteCredential(r.Context(),r.PathValue("id"));err!=nil{writeError(w,http.StatusNotFound,"credential not found");return}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) listProxies(w http.ResponseWriter,r *http.Request) {
+	proxies,err:=s.store.ListGroupProxiesSummary(r.Context(),r.PathValue("id"))
+	if err!=nil{writeError(w,http.StatusInternalServerError,"could not list proxies");return}
+	writeJSON(w,http.StatusOK,proxies)
+}
+
+func (s *Server) createProxy(w http.ResponseWriter,r *http.Request) {
+	var request struct{URI string `json:"uri"`;Enabled *bool `json:"enabled"`;Weight int `json:"weight"`;Tags []string `json:"tags"`}
+	if !decodeJSON(w,r,&request){return}
+	record,err:=storage.ParseProxyRecord(request.URI,r.PathValue("id"))
+	if err!=nil{writeError(w,http.StatusBadRequest,"unsupported or invalid proxy URI");return}
+	if request.Enabled!=nil{record.Enabled=*request.Enabled}
+	if request.Weight>0{record.Weight=request.Weight}
+	if len(request.Tags)>0{
+		encoded,_:=json.Marshal(request.Tags)
+		record.TagsJSON=string(encoded)
+	}
+	id,err:=s.store.CreateProxy(r.Context(),record)
+	if err!=nil{writeError(w,http.StatusBadRequest,"could not create upstream proxy");return}
+	writeJSON(w,http.StatusCreated,map[string]any{"id":id,"group_id":record.GroupID,"protocol":record.Protocol,"host":record.Host,"port":record.Port,"enabled":record.Enabled,"weight":record.Weight})
+}
+
+func (s *Server) updateProxy(w http.ResponseWriter,r *http.Request) {
+	var request struct{Enabled *bool `json:"enabled"`}
+	if !decodeJSON(w,r,&request){return}
+	if request.Enabled==nil{writeError(w,http.StatusBadRequest,"enabled is required");return}
+	if err:=s.store.SetProxyEnabled(r.Context(),r.PathValue("id"),*request.Enabled);err!=nil{writeError(w,http.StatusNotFound,"proxy not found");return}
+	writeJSON(w,http.StatusOK,map[string]bool{"enabled":*request.Enabled})
+}
+
+func (s *Server) deleteProxy(w http.ResponseWriter,r *http.Request) {
+	if err:=s.store.DeleteProxy(r.Context(),r.PathValue("id"));err!=nil{writeError(w,http.StatusNotFound,"proxy not found");return}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) updatePolicy(w http.ResponseWriter,r *http.Request) {
+	var request struct{
+		Strategy string `json:"strategy"`
+		StickyTTLSeconds int `json:"sticky_ttl_seconds"`
+		LeastUsedWindowSeconds int `json:"least_used_window_seconds"`
+		MaxConnections int `json:"max_connections"`
+		ConnectTimeoutSeconds int `json:"connect_timeout_seconds"`
+		MaxAttempts int `json:"max_attempts"`
+		HealthIntervalSeconds int `json:"health_interval_seconds"`
+		HealthTimeoutSeconds int `json:"health_timeout_seconds"`
+		FailureThreshold int `json:"failure_threshold"`
+		RecoveryCooldownSeconds int `json:"recovery_cooldown_seconds"`
+		RecoverySuccesses int `json:"recovery_successes"`
+	}
+	if !decodeJSON(w,r,&request){return}
+	policy:=storage.GroupPolicy{
+		RotationStrategy:request.Strategy,StickyTTL:time.Duration(request.StickyTTLSeconds)*time.Second,
+		LeastUsedWindow:time.Duration(request.LeastUsedWindowSeconds)*time.Second,MaxConnections:request.MaxConnections,
+		ConnectTimeout:time.Duration(request.ConnectTimeoutSeconds)*time.Second,MaxAttempts:request.MaxAttempts,
+		HealthInterval:time.Duration(request.HealthIntervalSeconds)*time.Second,HealthTimeout:time.Duration(request.HealthTimeoutSeconds)*time.Second,
+		FailureThreshold:request.FailureThreshold,RecoveryCooldown:time.Duration(request.RecoveryCooldownSeconds)*time.Second,
+		RecoverySuccesses:request.RecoverySuccesses,
+	}
+	if err:=s.store.UpdateGroupPolicy(r.Context(),r.PathValue("id"),policy);err!=nil{writeError(w,http.StatusBadRequest,"invalid policy or group");return}
+	writeJSON(w,http.StatusOK,map[string]string{"status":"updated"})
+}
+
+func decodeJSON(w http.ResponseWriter,r *http.Request,destination any)bool {
+	r.Body=http.MaxBytesReader(w,r.Body,1<<20)
+	defer r.Body.Close()
+	decoder:=json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err:=decoder.Decode(destination);err!=nil{writeError(w,http.StatusBadRequest,"invalid JSON request");return false}
+	if err:=decoder.Decode(&struct{}{});err!=io.EOF{writeError(w,http.StatusBadRequest,"request must contain one JSON value");return false}
+	return true
+}
+
+func writeJSON(w http.ResponseWriter,status int,value any) {
+	w.Header().Set("Content-Type","application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeError(w http.ResponseWriter,status int,message string) {
+	writeJSON(w,status,map[string]string{"error":message})
+}
+
+var _ = strconv.Itoa
