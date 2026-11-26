@@ -101,6 +101,7 @@ func (s *Server) Handler()http.Handler {
 	mux.Handle("DELETE /api/v1/proxies/{id}",s.protect(http.HandlerFunc(s.deleteProxy)))
 	mux.Handle("POST /api/v1/proxies/{id}/test",s.protect(http.HandlerFunc(s.testProxyConnection)))
 	mux.Handle("GET /api/v1/groups/{id}/stats",s.protect(http.HandlerFunc(s.groupStats)))
+	mux.Handle("GET /api/v1/groups/{id}/usage",s.protect(http.HandlerFunc(s.groupUsage)))
 	mux.Handle("GET /api/v1/groups/{id}/health",s.protect(http.HandlerFunc(s.groupHealth)))
 	mux.Handle("GET /api/v1/groups/{id}/policy",s.protect(http.HandlerFunc(s.getPolicy)))
 	mux.Handle("PUT /api/v1/groups/{id}/policy",s.protect(http.HandlerFunc(s.updatePolicy)))
@@ -548,5 +549,106 @@ func (s *Server) testProxyConnection(w http.ResponseWriter, r *http.Request) {
 		"latency_ms": result.Latency.Milliseconds(),
 		"failure_category": result.FailureCategory,
 		"tested_at": time.Now().UTC(),
+	})
+}
+
+
+// groupUsage returns bounded, group-scoped selection history and per-proxy
+// connection-establishment outcomes. It intentionally exposes no credentials.
+func (s *Server) groupUsage(w http.ResponseWriter, r *http.Request) {
+	groupID := r.PathValue("id")
+	if _, err := s.store.GetGroup(r.Context(), groupID); err != nil {
+		writeError(w, http.StatusNotFound, "group not found")
+		return
+	}
+	hours := 24
+	if raw := r.URL.Query().Get("hours"); raw != "" {
+		value, err := strconv.Atoi(raw)
+		if err != nil || value < 1 || value > 720 {
+			writeError(w, http.StatusBadRequest, "hours must be between 1 and 720")
+			return
+		}
+		hours = value
+	}
+	since := time.Now().UTC().Add(-time.Duration(hours) * time.Hour).Format("2006-01-02T15:04:05.000000000Z")
+	rows, err := s.store.DB().QueryContext(r.Context(), `
+		SELECT p.id, p.protocol, p.host, p.port,
+			COUNT(e.id),
+			SUM(CASE WHEN e.result='connected' THEN 1 ELSE 0 END),
+			SUM(CASE WHEN e.result='failed' THEN 1 ELSE 0 END),
+			MAX(e.selected_at)
+		FROM upstream_proxies p
+		LEFT JOIN proxy_selection_events e ON e.proxy_id=p.id AND e.group_id=p.group_id AND e.selected_at>=?
+		WHERE p.group_id=?
+		GROUP BY p.id, p.protocol, p.host, p.port
+		ORDER BY COUNT(e.id) DESC, p.id ASC`, since, groupID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load proxy usage")
+		return
+	}
+	type proxyUsage struct {
+		ProxyID string `json:"proxy_id"`
+		Protocol string `json:"protocol"`
+		Host string `json:"host"`
+		Port int `json:"port"`
+		Attempts int64 `json:"attempts"`
+		Connected int64 `json:"connected"`
+		Failed int64 `json:"failed"`
+		LastAttempt string `json:"last_attempt,omitempty"`
+	}
+	usage := make([]proxyUsage, 0)
+	for rows.Next() {
+		var item proxyUsage
+		var connected, failed sql.NullInt64
+		var last sql.NullString
+		if err := rows.Scan(&item.ProxyID, &item.Protocol, &item.Host, &item.Port, &item.Attempts, &connected, &failed, &last); err != nil {
+			_ = rows.Close()
+			writeError(w, http.StatusInternalServerError, "could not read proxy usage")
+			return
+		}
+		item.Connected, item.Failed = connected.Int64, failed.Int64
+		if last.Valid { item.LastAttempt = last.String }
+		usage = append(usage, item)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		writeError(w, http.StatusInternalServerError, "could not read proxy usage")
+		return
+	}
+	_ = rows.Close()
+
+	eventRows, err := s.store.DB().QueryContext(r.Context(), `
+		SELECT proxy_id, selected_at, result, failure_category
+		FROM proxy_selection_events
+		WHERE group_id=? AND selected_at>=?
+		ORDER BY id DESC LIMIT 100`, groupID, since)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load recent proxy events")
+		return
+	}
+	type usageEvent struct {
+		ProxyID string `json:"proxy_id"`
+		At string `json:"at"`
+		Result string `json:"result"`
+		FailureCategory string `json:"failure_category,omitempty"`
+	}
+	events := make([]usageEvent, 0, 100)
+	for eventRows.Next() {
+		var event usageEvent
+		if err := eventRows.Scan(&event.ProxyID, &event.At, &event.Result, &event.FailureCategory); err != nil {
+			_ = eventRows.Close()
+			writeError(w, http.StatusInternalServerError, "could not read recent proxy events")
+			return
+		}
+		events = append(events, event)
+	}
+	if err := eventRows.Err(); err != nil {
+		_ = eventRows.Close()
+		writeError(w, http.StatusInternalServerError, "could not read recent proxy events")
+		return
+	}
+	_ = eventRows.Close()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"group_id": groupID, "window_hours": hours, "proxies": usage, "recent_events": events,
 	})
 }
