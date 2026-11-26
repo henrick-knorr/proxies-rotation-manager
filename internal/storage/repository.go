@@ -270,15 +270,20 @@ func ParseProxyRecord(raw,groupID string)(ProxyRecord,error){
 func (s *Store) ListGroups(ctx context.Context)([]Group,error) {
 	rows,err:=s.db.QueryContext(ctx,"SELECT id FROM groups ORDER BY name")
 	if err!=nil{return nil,err}
-	defer rows.Close()
-	out:=make([]Group,0)
+	ids:=make([]string,0)
 	for rows.Next(){
 		var id string
-		if err:=rows.Scan(&id);err!=nil{return nil,err}
+		if err:=rows.Scan(&id);err!=nil{_ = rows.Close();return nil,err}
+		ids=append(ids,id)
+	}
+	if err:=rows.Err();err!=nil{_ = rows.Close();return nil,err}
+	if err:=rows.Close();err!=nil{return nil,err}
+	out:=make([]Group,0,len(ids))
+	for _,id:=range ids{
 		g,err:=s.GetGroup(ctx,id);if err!=nil{return nil,err}
 		out=append(out,g)
 	}
-	return out,rows.Err()
+	return out,nil
 }
 
 func (s *Store) UpdateGroupPolicy(ctx context.Context,id string,p GroupPolicy)error {
