@@ -149,4 +149,4 @@ curl -X POST "$API/api/v1/groups/$GROUP_ID/proxies/import" \\
   --data '{"lines":["socks5://user:password@proxy.example:1080","http://proxy2.example:8080"]}'
 ```
 
-The commit is all-or-n-nothing: any invalid URI or duplicate (including a duplicate already in the group) rejects the complete batch. Blank lines and lines beginning with `#` are ignored. The current importer accepts URI lines, not CSV, and does not apply row-level selections.
+The commit is all-or-nothing: any invalid URI or duplicate (including a duplicate already in the group) rejects the complete batch. Blank lines and lines beginning with `#` are ignored. The current importer accepts URI lines, not CSV, and does not apply row-level selections.
