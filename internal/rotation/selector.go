@@ -33,7 +33,9 @@ type Policy struct {
 }
 
 type CandidateSource interface {
-	ListGroupProxies(ctx context.Context, groupID string) ([]upstream.Proxy, error)
+	// Implementations must query only the requested group and calculate
+	// SelectionsInWindow over the supplied rolling window.
+	ListGroupProxies(ctx context.Context, groupID string, leastUsedWindow time.Duration) ([]upstream.Proxy, error)
 }
 
 type stickyEntry struct {
@@ -85,11 +87,18 @@ func (s *Selector) Select(ctx context.Context, groupID string) (upstream.Proxy, 
 	if s == nil || s.source == nil { return upstream.Proxy{}, ErrNoEligibleProxy }
 	if strings.TrimSpace(groupID) == "" { return upstream.Proxy{}, ErrNoEligibleProxy }
 
-	proxies, err := s.source.ListGroupProxies(ctx, groupID)
+	s.mu.Lock()
+	policy, ok := s.policies[groupID]
+	s.mu.Unlock()
+	if !ok { policy = Policy{Strategy: RoundRobin, LeastUsedWindow: 15 * time.Minute} }
+	if policy.LeastUsedWindow <= 0 { policy.LeastUsedWindow = 15 * time.Minute }
+	proxies, err := s.source.ListGroupProxies(ctx, groupID, policy.LeastUsedWindow)
 	if err != nil { return upstream.Proxy{}, err }
 	eligible := make([]upstream.Proxy, 0, len(proxies))
 	for _, p := range proxies {
-		if p.ID == "" || !p.Enabled || !p.Healthy || p.Quarantined { continue }
+		// Ownership is checked again here; a faulty repository adapter cannot
+		// leak another group's upstream into this selection.
+		if p.GroupID != groupID || p.ID == "" || !p.Enabled || !p.Healthy || p.Quarantined { continue }
 		if p.MaxConnections > 0 && p.ActiveConnections >= p.MaxConnections { continue }
 		eligible = append(eligible, p)
 	}
@@ -98,8 +107,8 @@ func (s *Selector) Select(ctx context.Context, groupID string) (upstream.Proxy, 
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	policy, ok := s.policies[groupID]
-	if !ok { policy = Policy{Strategy: RoundRobin} }
+	policy, ok = s.policies[groupID]
+	if !ok { policy = Policy{Strategy: RoundRobin, StickyTTL: 10 * time.Minute} }
 	switch policy.Strategy {
 	case Random:
 		return eligible[rand.Intn(len(eligible))], nil
@@ -172,7 +181,9 @@ func (s *Selector) selectSticky(ctx context.Context, groupID string, proxies []u
 			if p.ID == entry.proxyID { return p }
 		}
 	}
-	chosen := proxies[0]
+	index := s.roundRobin[groupID] % uint64(len(proxies))
+	s.roundRobin[groupID]++
+	chosen := proxies[index]
 	s.sticky[key] = stickyEntry{proxyID: chosen.ID, expires: now.Add(policy.StickyTTL)}
 	return chosen
 }
