@@ -87,6 +87,8 @@ type Dialer struct {
 	ConnectTimeout time.Duration
 	TLSConfig *tls.Config
 	MaxAttempts int
+	AttemptsForGroup func(ctx context.Context,groupID string) int
+	ConnectTimeoutForGroup func(ctx context.Context,groupID string) time.Duration
 	Observer AttemptObserver
 }
 
@@ -106,7 +108,14 @@ func (d *Dialer) DialContext(ctx context.Context, groupID, network, address stri
 		return nil, errors.New("invalid target port")
 	}
 	attempts := d.MaxAttempts
+	if d.AttemptsForGroup != nil {
+		if configured:=d.AttemptsForGroup(ctx,groupID);configured>0 { attempts=configured }
+	}
 	if attempts <= 0 { attempts = 3 }
+	attemptDialer:=*d
+	if d.ConnectTimeoutForGroup!=nil {
+		if configured:=d.ConnectTimeoutForGroup(ctx,groupID);configured>0 { attemptDialer.ConnectTimeout=configured }
+	}
 	excluded := make([]string, 0, attempts)
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt++ {
@@ -120,7 +129,7 @@ func (d *Dialer) DialContext(ctx context.Context, groupID, network, address stri
 		if p.ID == "" || p.GroupID != groupID || p.Host == "" || p.Port == 0 {
 			return nil, errors.New("selector returned an invalid or cross-group upstream")
 		}
-		conn, dialErr := d.dialSelected(attemptCtx, p, address)
+		conn, dialErr := attemptDialer.dialSelected(attemptCtx, p, address)
 		if dialErr == nil {
 			if d.Observer != nil { d.Observer.UpstreamAttemptSucceeded(ctx, groupID, p.ID) }
 			return conn, nil
