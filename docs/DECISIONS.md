@@ -74,4 +74,4 @@ This is the recommended baseline: simple runtime deployment with clear internal 
 - [x] Security, deployment, and operational requirements outlined.
 - [x] First-release scope and deferred features recorded.
 - [x] Proposed stack and defaults documented.
-- [ ] Product owner confirms or changes proposed stack/scope.
+- [x] Product owner confirms the proposed Go + React/TypeScript + SQLite baseline and first-release planning direction.
