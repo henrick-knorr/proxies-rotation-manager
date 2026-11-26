@@ -368,6 +368,9 @@ func (c *bufferedConn) CloseWrite() error {
 func ParseProxyURL(raw string) (Proxy, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil { return Proxy{}, err }
+	if u.Opaque!=""||u.RawQuery!=""||u.Fragment!=""||u.Path!="" {
+		return Proxy{}, errors.New("proxy URI must not contain opaque data, path, query, or fragment")
+	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "socks5" && scheme != "http" && scheme != "https" {
 		return Proxy{}, fmt.Errorf("%w: %s", ErrUnsupportedScheme, scheme)
@@ -381,6 +384,10 @@ func ParseProxyURL(raw string) (Proxy, error) {
 	port, err := strconv.Atoi(portText)
 	if err != nil || port < 1 || port > 65535 { return Proxy{}, errors.New("invalid proxy port") }
 	p := Proxy{Protocol: scheme, Host: host, Port: uint16(port)}
-	if u.User != nil { p.Username = u.User.Username(); p.Password, _ = u.User.Password() }
+	if u.User != nil {
+		p.Username = u.User.Username()
+		p.Password, _ = u.User.Password()
+		if len(p.Username)>1024||len(p.Password)>1024{return Proxy{},errors.New("proxy credentials exceed supported length")}
+	}
 	return p, nil
 }
