@@ -52,7 +52,7 @@ func (d *Dialer) DialContext(ctx context.Context, groupID, network, address stri
 		return nil, fmt.Errorf("unsupported network %q", network)
 	}
 	targetHost, targetPort, err := net.SplitHostPort(address)
-	if err != nil || targetHost == "" || strings.ContainsAny(targetHost, "\\r\\n\\t ") {
+	if err != nil || targetHost == "" || strings.ContainsAny(targetHost, "\r\n\t ") {
 		return nil, errors.New("invalid target host or address")
 	}
 	portNumber, portErr := strconv.Atoi(targetPort)
