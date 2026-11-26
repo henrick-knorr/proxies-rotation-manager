@@ -107,6 +107,7 @@ func (m *Monitor) ReportSuccess(groupID, proxyID string, now time.Time) Snapshot
 	if r.State == Quarantined || r.State == Unhealthy {
 		if now.Before(r.CooldownUntil) {
 			m.records[key] = r
+			delete(m.inFlight, key)
 			return r
 		}
 		r.ConsecutiveSuccesses++
@@ -153,6 +154,7 @@ func (m *Monitor) BeginProbe(groupID, proxyID string, now time.Time) bool {
 	}
 	if r.State == Quarantined || r.State == Unhealthy {
 		if now.Before(r.CooldownUntil) { return false }
+		if !r.LastCheck.IsZero() && now.Sub(r.LastCheck) < m.configLocked(groupID).CheckInterval { return false }
 	} else if now.Sub(r.LastCheck) < m.configLocked(groupID).CheckInterval {
 		return false
 	}
