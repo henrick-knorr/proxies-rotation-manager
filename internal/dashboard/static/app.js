@@ -5,22 +5,23 @@
   const fmt = (value) => value ? new Date(value).toLocaleString() : "—";
   const parseCSV = input => {
     const rows=[];let row=[],field="",quoted=false;
-    for(let i=0;i<input.length;i++){const ch=input[i];if(quoted){if(ch==='"'&&input[i+1]==='"'){field+='"';i++;}else if(ch==='"'){quoted=false;}else{field+=ch;}}else if(ch==='"'&&field===""){quoted=true;}else if(ch===","){row.push(field);field="";}else if(ch==="\\n"||ch==="\\r"){if(ch==="\\r"&&input[i+1]==="\\n")i++;row.push(field);rows.push(row);row=[];field="";}else{field+=ch;}}
+    for(let i=0;i<input.length;i++){const ch=input[i];if(quoted){if(ch==='"'&&input[i+1]==='"'){field+='"';i++;}else if(ch==='"'){quoted=false;}else{field+=ch;}}else if(ch==='"'&&field===""){quoted=true;}else if(ch===","){row.push(field);field="";}else if(ch==="\n"||ch==="\r"){if(ch==="\r"&&input[i+1]==="\n")i++;row.push(field);rows.push(row);row=[];field="";}else{field+=ch;}}
     if(quoted)throw new Error("CSV contains an unterminated quoted field.");
     if(field!==""||row.length){row.push(field);rows.push(row);}
     return rows;
   };
   const parseImportInput = input => {
     const trimmed=input.trim();if(!trimmed)return [];
-    const first=trimmed.split(/\\r?\\n/,1)[0];
-    if(!first.includes(","))return input.split(/\\r?\\n/);
+    const first=trimmed.split(/\r?\n/,1)[0];
+    if(!first.includes(","))return input.split(/\r?\n/);
     const rows=parseCSV(input);if(rows.length<2)throw new Error("CSV must include a header row and at least one data row.");
     const headers=rows[0].map(x=>x.trim().toLowerCase());
     const uriIndex=headers.indexOf("uri"),protocolIndex=headers.indexOf("protocol"),hostIndex=headers.indexOf("host"),portIndex=headers.indexOf("port"),userIndex=headers.indexOf("username"),passIndex=headers.indexOf("password");
     if(uriIndex<0&&(protocolIndex<0||hostIndex<0||portIndex<0))throw new Error("CSV headers must contain uri or protocol,host,port (optional username,password).");
     return rows.slice(1).filter(row=>row.some(x=>x.trim()!=="")).map(row=>{
       if(uriIndex>=0)return (row[uriIndex]||"").trim()||"invalid-empty-uri";
-      const protocol=(row[protocolIndex]||"socks5").trim().toLowerCase().replace(/:\\/$/,"");
+      const rawProtocol=(row[protocolIndex]||"socks5").trim().toLowerCase();
+      const protocol=rawProtocol.endsWith("://")?rawProtocol.slice(0,-3):rawProtocol;
       const host=(row[hostIndex]||"").trim(),port=(row[portIndex]||"").trim(),username=(row[userIndex]||"").trim(),password=(row[passIndex]||"").trim();
       if(!host||!port)return "invalid-csv-row";
       const scheme=["socks5","http","https"].includes(protocol)?protocol:"invalid";
