@@ -74,6 +74,8 @@ Parsing must handle IPv6, URL-escaped credentials, whitespace, comments, invalid
 ### Health monitor
 - Configurable checks per group.
 - TCP reachability and optional end-to-end egress checks.
+- A committed health state machine tracks unknown, healthy, degraded, unhealthy, and quarantined states, failure thresholds, cooldown, and consecutive recovery successes. It reserves probes to prevent overlapping checks.
+- The upstream adapter exposes separate endpoint-reachability and protocol-negotiation/egress probe primitives. A scheduled worker, persistence, and dashboard integration are still required.
 - Latency and last-check result.
 - Failure thresholds, cooldown, and recovery probes.
 - Health checks distinguish proxy reachability from successful target egress.
