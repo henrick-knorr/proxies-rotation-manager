@@ -79,7 +79,7 @@ func TestWeightedStrategyAndStickyIdentity(t *testing.T) {
 	if counts["b"] < 600 { t.Fatalf("weighted distribution unexpectedly low: %#v", counts) }
 
 	if err := s.SetPolicy("g", Policy{Strategy:Sticky, StickyTTL:time.Minute}); err != nil { t.Fatal(err) }
-	ctx := WithStickyKey(context.Background(), "credential-42")
+	ctx := upstream.WithStickyIdentity(context.Background(), "credential-42")
 	first, err := s.Select(ctx, "g")
 	if err != nil { t.Fatal(err) }
 	second, err := s.Select(ctx, "g")
