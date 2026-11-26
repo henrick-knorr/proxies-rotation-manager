@@ -77,6 +77,7 @@ func (s *Server) Handler()http.Handler {
 	mux.Handle("POST /api/v1/groups/{id}/proxies",s.protect(http.HandlerFunc(s.createProxy)))
 	mux.Handle("PATCH /api/v1/proxies/{id}",s.protect(http.HandlerFunc(s.updateProxy)))
 	mux.Handle("DELETE /api/v1/proxies/{id}",s.protect(http.HandlerFunc(s.deleteProxy)))
+	mux.Handle("GET /api/v1/groups/{id}/stats",s.protect(http.HandlerFunc(s.groupStats)))
 	mux.Handle("PUT /api/v1/groups/{id}/policy",s.protect(http.HandlerFunc(s.updatePolicy)))
 	return securityHeaders(mux)
 }
@@ -228,6 +229,45 @@ func (s *Server) updateProxy(w http.ResponseWriter,r *http.Request) {
 func (s *Server) deleteProxy(w http.ResponseWriter,r *http.Request) {
 	if err:=s.store.DeleteProxy(r.Context(),r.PathValue("id"));err!=nil{writeError(w,http.StatusNotFound,"proxy not found");return}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) groupStats(w http.ResponseWriter,r *http.Request) {
+	groupID:=r.PathValue("id")
+	group,err:=s.store.GetGroup(r.Context(),groupID)
+	if err!=nil{writeError(w,http.StatusNotFound,"group not found");return}
+	proxies,err:=s.store.ListGroupProxiesSummary(r.Context(),groupID)
+	if err!=nil{writeError(w,http.StatusInternalServerError,"could not load group proxy statistics");return}
+	credentials,err:=s.store.ListGroupCredentials(r.Context(),groupID)
+	if err!=nil{writeError(w,http.StatusInternalServerError,"could not load group credential statistics");return}
+	stats:=map[string]any{
+		"group_id":group.ID,
+		"group_enabled":group.Enabled,
+		"proxies_total":len(proxies),
+		"proxies_enabled":0,
+		"proxies_disabled":0,
+		"proxies_healthy":0,
+		"proxies_degraded":0,
+		"proxies_quarantined":0,
+		"proxies_unhealthy":0,
+		"proxies_unknown":0,
+		"credentials_total":len(credentials),
+		"credentials_enabled":0,
+		"credentials_disabled":0,
+	}
+	for _,proxy:=range proxies {
+		if proxy.Enabled {stats["proxies_enabled"]=stats["proxies_enabled"].(int)+1} else {stats["proxies_disabled"]=stats["proxies_disabled"].(int)+1}
+		switch proxy.HealthState {
+		case "healthy": stats["proxies_healthy"]=stats["proxies_healthy"].(int)+1
+		case "degraded": stats["proxies_degraded"]=stats["proxies_degraded"].(int)+1
+		case "quarantined": stats["proxies_quarantined"]=stats["proxies_quarantined"].(int)+1
+		case "unhealthy": stats["proxies_unhealthy"]=stats["proxies_unhealthy"].(int)+1
+		default: stats["proxies_unknown"]=stats["proxies_unknown"].(int)+1
+		}
+	}
+	for _,credential:=range credentials {
+		if credential.Enabled {stats["credentials_enabled"]=stats["credentials_enabled"].(int)+1} else {stats["credentials_disabled"]=stats["credentials_disabled"].(int)+1}
+	}
+	writeJSON(w,http.StatusOK,stats)
 }
 
 func (s *Server) updatePolicy(w http.ResponseWriter,r *http.Request) {
