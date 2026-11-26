@@ -40,6 +40,11 @@ func TestMigrationUpgradesVersionOneDatabase(t *testing.T) {
 	store, err := Open(ctx, ":memory:")
 	if err != nil { t.Fatal(err) }
 	defer store.Close()
+	group, err := store.CreateGroup(ctx, "legacy-migration", "")
+	if err != nil { t.Fatal(err) }
+	proxyID, err := store.CreateProxy(ctx, ProxyRecord{GroupID:group.ID,Protocol:"http",Host:"127.0.0.90",Port:8080,Enabled:true,Weight:1})
+	if err != nil { t.Fatal(err) }
+	if err := store.RecordSelection(ctx, group.ID, proxyID, "failed", "upstream_connect"); err != nil { t.Fatal(err) }
 	if _, err := store.DB().Exec("ALTER TABLE proxy_selection_events DROP COLUMN duration_ms"); err != nil { t.Fatal(err) }
 	if _, err := store.DB().Exec("ALTER TABLE proxy_selection_events DROP COLUMN attempt_number"); err != nil { t.Fatal(err) }
 	if _, err := store.DB().Exec("ALTER TABLE proxy_selection_events DROP COLUMN attempt_chain_id"); err != nil { t.Fatal(err) }
@@ -48,4 +53,7 @@ func TestMigrationUpgradesVersionOneDatabase(t *testing.T) {
 	var version int
 	if err := store.DB().QueryRow("SELECT MAX(version) FROM schema_migrations").Scan(&version); err != nil { t.Fatal(err) }
 	if version != 3 { t.Fatalf("version=%d want=3", version) }
+	var eventCount int
+	if err := store.DB().QueryRow("SELECT COUNT(*) FROM proxy_selection_events WHERE group_id=? AND proxy_id=? AND result='failed'", group.ID, proxyID).Scan(&eventCount); err != nil { t.Fatal(err) }
+	if eventCount != 1 { t.Fatalf("legacy selection event count=%d want=1", eventCount) }
 }
