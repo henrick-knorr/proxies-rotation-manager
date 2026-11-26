@@ -125,6 +125,7 @@ All `/api/v1` routes require `Authorization: Bearer $ADMIN_API_TOKEN`.
 - `PATCH/DELETE /api/v1/proxies/{id}`
 - `PUT /api/v1/groups/{id}/policy`
 - `GET /api/v1/groups/{id}/stats`
+- `GET /api/v1/groups/{id}/health` (persisted per-proxy health state and redacted diagnostics)
 - `POST /api/v1/groups/{id}/proxies/import/preview` and `POST /api/v1/groups/{id}/proxies/import`
 - `GET /healthz` (local container health check)
 
