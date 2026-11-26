@@ -46,6 +46,10 @@ func run() error {
 	if len(adminToken)<32{return errors.New("ADMIN_API_TOKEN is required and must contain at least 32 characters")}
 	healthTarget:=strings.TrimSpace(os.Getenv("HEALTH_PROBE_TARGET"))
 	if healthTarget==""{return errors.New("HEALTH_PROBE_TARGET is required; configure an explicit safe host:port for upstream egress checks")}
+	healthHost,healthPortText,err:=net.SplitHostPort(healthTarget)
+	if err!=nil||healthHost==""{return errors.New("HEALTH_PROBE_TARGET must be a valid host:port")}
+	healthPort,portErr:=strconv.Atoi(healthPortText)
+	if portErr!=nil||healthPort<1||healthPort>65535{return errors.New("HEALTH_PROBE_TARGET port must be between 1 and 65535")}
 
 	key,err:=security.LoadEncryptionKey(os.Getenv("ENCRYPTION_KEY"),os.Getenv("ENCRYPTION_KEY_FILE"))
 	if err!=nil{return err}
