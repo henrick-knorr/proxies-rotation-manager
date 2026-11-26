@@ -25,6 +25,10 @@ type GroupSource interface {
 	ListHealthGroups(ctx context.Context) ([]GroupConfig,error)
 }
 
+type HealthLoader interface {
+	LoadGroupHealth(ctx context.Context,groupID string)([]Snapshot,error)
+}
+
 type Worker struct {
 	Groups GroupSource
 	Proxies interface {
@@ -74,6 +78,11 @@ func (w *Worker) scan(ctx context.Context,concurrency int)error {
 			CheckInterval:group.HealthInterval,FailureThreshold:group.FailureThreshold,
 			RecoveryCooldown:group.RecoveryCooldown,RecoverySuccesses:group.RecoverySuccesses,
 		});err!=nil{return err}
+		if loader,ok:=w.Persistence.(HealthLoader);ok {
+			snapshots,loadErr:=loader.LoadGroupHealth(ctx,group.ID)
+			if loadErr!=nil{return loadErr}
+			for _,snapshot:=range snapshots { if err:=w.Monitor.Restore(snapshot);err!=nil{return err} }
+		}
 		proxies,err:=w.Proxies.ListGroupProxies(ctx,group.ID,group.LeastUsedWindow)
 		if err!=nil{return err}
 		for _,proxy:=range proxies {
