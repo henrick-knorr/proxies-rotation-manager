@@ -1,0 +1,9 @@
+.env
+.env.*
+secrets/encryption_key
+*.db
+*.db-shm
+*.db-wal
+/bin/
+/dist/
+/node_modules/
