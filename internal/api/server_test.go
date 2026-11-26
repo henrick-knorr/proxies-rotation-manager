@@ -100,3 +100,20 @@ func TestGroupStatsReportsProxyHealthAndCredentialCounts(t *testing.T) {
 	}
 	if stats["group_id"]!=group.ID{t.Fatalf("wrong group in stats: %v",stats["group_id"])}
 }
+
+func TestProxyImportPreviewValidatesAndFindsDuplicates(t *testing.T) {
+	server,token:=testServer(t)
+	group,err:=server.store.CreateGroup(context.Background(),"import-preview","")
+	if err!=nil{t.Fatal(err)}
+	proxy,err:=storage.ParseProxyRecord("socks5://user:secret@127.0.0.1:1080",group.ID)
+	if err!=nil{t.Fatal(err)}
+	if _,err:=server.store.CreateProxy(context.Background(),proxy);err!=nil{t.Fatal(err)}
+	body:=`{"lines":["socks5://user:secret@127.0.0.1:1080","http://other:pass@127.0.0.2:8080","not-a-proxy",""]}`
+	rec:=apiRequest(server,token,"POST","/api/v1/groups/"+group.ID+"/proxies/import/preview",body)
+	if rec.Code!=http.StatusOK{t.Fatalf("preview status=%d body=%s",rec.Code,rec.Body.String())}
+	var result struct{Valid int `json:"valid"`;Invalid int `json:"invalid"`;Duplicates int `json:"duplicates"`;Rows []proxyImportRow `json:"rows"`}
+	if err:=json.Unmarshal(rec.Body.Bytes(),&result);err!=nil{t.Fatal(err)}
+	if result.Valid!=1||result.Invalid!=1||result.Duplicates!=1{t.Fatalf("unexpected preview counts: %+v",result)}
+	if len(result.Rows)!=3{t.Fatalf("expected blank lines to be ignored, got %d rows",len(result.Rows))}
+	if strings.Contains(rec.Body.String(),"secret")||strings.Contains(rec.Body.String(),"pass"){t.Fatal("preview leaked proxy credentials")}
+}
