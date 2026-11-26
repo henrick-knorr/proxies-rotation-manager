@@ -202,14 +202,14 @@ func (s *Store) CreateProxy(ctx context.Context,p ProxyRecord)(string,error) {
 	if p.TagsJSON==""{p.TagsJSON="[]"}
 	var tags []string
 	if err:=json.Unmarshal([]byte(p.TagsJSON),&tags);err!=nil{return "",errors.New("proxy tags must be a JSON string array")}
-	var groupEnabled int
-	if err:=s.db.QueryRowContext(ctx,"SELECT enabled FROM groups WHERE id=?",p.GroupID).Scan(&groupEnabled);err!=nil{return "",err}
-	if groupEnabled!=1{return "",errors.New("cannot add upstream to a disabled group")}
 	id,err:=newID();if err!=nil{return "",err}
 	now:=time.Now().UTC().Format(time.RFC3339Nano)
 	tx,err:=s.db.BeginTx(ctx,nil)
 	if err!=nil{return "",err}
 	defer tx.Rollback()
+	var groupEnabled int
+	if err:=tx.QueryRowContext(ctx,"SELECT enabled FROM groups WHERE id=?",p.GroupID).Scan(&groupEnabled);err!=nil{return "",err}
+	if groupEnabled!=1{return "",errors.New("cannot add upstream to a disabled group")}
 	_,err=tx.ExecContext(ctx,"INSERT INTO upstream_proxies(id,group_id,protocol,host,port,auth_username,auth_password_ciphertext,enabled,weight,max_connections,tags_json,provider,region,notes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
 		id,p.GroupID,p.Protocol,p.Host,int(p.Port),p.Username,encrypted,boolInt(p.Enabled),p.Weight,p.MaxConnections,p.TagsJSON,p.Provider,p.Region,p.Notes,now,now)
 	if err!=nil{return "",fmt.Errorf("create upstream proxy: %w",err)}
