@@ -55,10 +55,17 @@ type ConnectionLimiter interface {
 	Acquire(groupID string) (release func(), allowed bool)
 }
 
+type AuthGuard interface {
+	Allow(source string) bool
+	Failure(source string)
+	Success(source string)
+}
+
 type Server struct {
 	Authenticator Authenticator
 	Dialer        Dialer
 	Limiter       ConnectionLimiter
+	AuthGuard     AuthGuard
 	activeMu sync.Mutex
 	active map[net.Conn]struct{}
 	HandshakeTimeout time.Duration
@@ -136,10 +143,15 @@ func (s *Server) handle(parent context.Context, client net.Conn) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 
+	source:=client.RemoteAddr().String()
+	if host,_,splitErr:=net.SplitHostPort(source);splitErr==nil{source=host}
+	if s.AuthGuard!=nil&&!s.AuthGuard.Allow(source){return errors.New("SOCKS5 authentication temporarily rate limited")}
 	groupID, identity, err := s.authenticate(ctx, client)
 	if err != nil {
+		if s.AuthGuard!=nil{s.AuthGuard.Failure(source)}
 		return err
 	}
+	if s.AuthGuard!=nil{s.AuthGuard.Success(source)}
 	ctx = upstream.WithStickyIdentity(ctx, identity)
 	host, port, err := readConnectRequest(client)
 	if err != nil {
