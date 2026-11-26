@@ -39,8 +39,8 @@
     if (!response.ok) throw new Error(data.error || "Request failed (" + response.status + ")");
     return data;
   };
-  const notify = (message, error = false) => { $("notice").textContent = message; $("notice").className = "notice" + (error ? " error" : ""); $("notice").style.display = "block"; };
-  const hideNotice = () => { $("notice").style.display = "none"; };
+  const notify = (message, error = false) => { $("notice").textContent = message; $("notice").className = "notice show" + (error ? " error" : ""); };
+  const hideNotice = () => { $("notice").className = "notice"; };
   const modal = (title, body, submitLabel, action) => {
     $("modal-title").textContent = title; $("modal-body").innerHTML = body; $("modal-submit").textContent = submitLabel;
     $("modal").showModal();
