@@ -26,6 +26,7 @@ var (
 
 type Proxy struct {
 	ID string
+	GroupID string
 	Protocol string
 	Host string
 	Port uint16
