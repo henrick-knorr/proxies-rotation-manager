@@ -19,6 +19,17 @@ func (s fixedSelector) Select(_ context.Context, groupID string) (Proxy, error) 
 	return s.proxy, nil
 }
 
+type candidateSequence struct { proxies []Proxy }
+func (s candidateSequence) Select(ctx context.Context, groupID string) (Proxy, error) {
+	excluded := ExcludedProxyIDs(ctx)
+	for _, p := range s.proxies {
+		if p.GroupID == groupID {
+			if _, skip := excluded[p.ID]; !skip { return p, nil }
+		}
+	}
+	return Proxy{}, ErrNoCandidate
+}
+
 func startEcho(t *testing.T) (net.Listener, string) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -76,7 +87,17 @@ func TestSOCKS5UpstreamConnectAndRelay(t *testing.T) {
 	}()
 	proxyHost, proxyPortText, _ := net.SplitHostPort(upstream.Addr().String())
 	proxyPort, _ := strconv.Atoi(proxyPortText)
-	d := &Dialer{Selector:fixedSelector{proxy:Proxy{ID:"p1", Protocol:"socks5", Host:proxyHost, Port:uint16(proxyPort)}}}
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil { t.Fatal(err) }
+	closedAddr := closed.Addr().(*net.TCPAddr)
+	_ = closed.Close()
+	d := &Dialer{
+		Selector:candidateSequence{proxies:[]Proxy{
+			{ID:"bad", GroupID:"group-1", Protocol:"socks5", Host:"127.0.0.1", Port:uint16(closedAddr.Port)},
+			{ID:"p1", GroupID:"group-1", Protocol:"socks5", Host:proxyHost, Port:uint16(proxyPort)},
+		}},
+		MaxAttempts:2,
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	conn, err := d.DialContext(ctx, "group-1", "tcp", "example.test:"+strconv.Itoa(func() int { _, p, _ := net.SplitHostPort(target); n, _ := strconv.Atoi(p); return n }()))
