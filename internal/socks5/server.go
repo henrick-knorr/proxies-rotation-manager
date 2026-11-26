@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -243,6 +244,10 @@ func readConnectRequest(conn net.Conn) (string, uint16, error) {
 			return "", 0, err
 		}
 		host = string(domain)
+		if strings.ContainsAny(host,"\r\n\t ") {
+			_ = writeReply(conn, repAddressType, nil)
+			return "", 0, fmt.Errorf("invalid SOCKS5 domain characters")
+		}
 	case 0x04:
 		address := make([]byte, net.IPv6len)
 		if _, err := io.ReadFull(conn, address); err != nil {
@@ -257,7 +262,12 @@ func readConnectRequest(conn net.Conn) (string, uint16, error) {
 	if _, err := io.ReadFull(conn, portBytes[:]); err != nil {
 		return "", 0, err
 	}
-	return host, binary.BigEndian.Uint16(portBytes[:]), nil
+	port := binary.BigEndian.Uint16(portBytes[:])
+	if port == 0 {
+		_ = writeReply(conn, repHostFail, nil)
+		return "", 0, fmt.Errorf("SOCKS5 destination port cannot be zero")
+	}
+	return host, port, nil
 }
 
 func writeReply(conn net.Conn, reply byte, bound net.Addr) error {
