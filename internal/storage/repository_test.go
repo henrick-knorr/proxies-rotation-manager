@@ -71,3 +71,31 @@ func TestValidateSecretsFailsWithWrongEncryptionKey(t *testing.T) {
 	store.SetSecretBox(box2)
 	if err:=store.ValidateSecrets(ctx);err==nil{t.Fatal("wrong encryption key accepted")}
 }
+
+
+func TestGetProxyForProbeLoadsSecretOnlyForInternalDialing(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, ":memory:")
+	if err != nil { t.Fatal(err) }
+	defer store.Close()
+	key, err := security.GenerateEncryptionKey()
+	if err != nil { t.Fatal(err) }
+	box, err := security.NewSecretBox(key)
+	if err != nil { t.Fatal(err) }
+	store.SetSecretBox(box)
+	group, err := store.CreateGroup(ctx, "probe-secret", "")
+	if err != nil { t.Fatal(err) }
+	id, err := store.CreateProxy(ctx, ProxyRecord{
+		GroupID:group.ID, Protocol:"https", Host:"proxy.example.test", Port:8443,
+		Username:"probe-user", Password:"probe-password", Enabled:false, Weight:2,
+	})
+	if err != nil { t.Fatal(err) }
+	proxy, err := store.GetProxyForProbe(ctx, id)
+	if err != nil { t.Fatal(err) }
+	if proxy.ID != id || proxy.GroupID != group.ID || proxy.Protocol != "https" ||
+		proxy.Host != "proxy.example.test" || proxy.Port != 8443 ||
+		proxy.Username != "probe-user" || proxy.Password != "probe-password" {
+		t.Fatalf("unexpected probe proxy: %#v", proxy)
+	}
+	if proxy.Enabled { t.Fatal("disabled proxy should remain disabled in probe metadata") }
+}
