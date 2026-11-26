@@ -135,6 +135,22 @@ func run() error {
 		ReadHeaderTimeout:5*time.Second,ReadTimeout:15*time.Second,
 		WriteTimeout:30*time.Second,IdleTimeout:60*time.Second,
 	}
+	maintenanceDone:=make(chan struct{})
+	go func(){
+		defer close(maintenanceDone)
+		ticker:=time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			pruneCtx,cancel:=context.WithTimeout(ctx,5*time.Second)
+			if _,err:=store.PruneSelectionEvents(pruneCtx,30*24*time.Hour);err!=nil&&ctx.Err()==nil{slog.Warn("selection event retention cleanup failed","error",err)}
+			cancel()
+			select {
+			case <-ctx.Done():return
+			case <-ticker.C:
+			}
+		}
+	}()
+
 	healthDone:=make(chan struct{})
 	go func(){
 		defer close(healthDone)
@@ -163,7 +179,7 @@ func run() error {
 	defer cancel()
 	_ = httpServer.Shutdown(shutdownCtx)
 	_ = socksListener.Close()
-	for _,done:=range []<-chan struct{}{gatewayDone,httpDone,healthDone} {
+	for _,done:=range []<-chan struct{}{gatewayDone,httpDone,healthDone,maintenanceDone} {
 		select {
 		case <-done:
 		case <-shutdownCtx.Done():
