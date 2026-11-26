@@ -17,23 +17,23 @@ import (
 )
 
 type Group struct {
-	ID string
-	Name string
-	Description string
-	Enabled bool
-	RotationStrategy string
-	StickyTTL time.Duration
-	LeastUsedWindow time.Duration
-	MaxConnections int
-	ConnectTimeout time.Duration
-	MaxAttempts int
-	HealthInterval time.Duration
-	HealthTimeout time.Duration
-	FailureThreshold int
-	RecoveryCooldown time.Duration
-	RecoverySuccesses int
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID string `json:"id"`
+	Name string `json:"name"`
+	Description string `json:"description"`
+	Enabled bool `json:"enabled"`
+	RotationStrategy string `json:"rotation_strategy"`
+	StickyTTL time.Duration `json:"sticky_ttl"`
+	LeastUsedWindow time.Duration `json:"least_used_window"`
+	MaxConnections int `json:"max_connections"`
+	ConnectTimeout time.Duration `json:"connect_timeout"`
+	MaxAttempts int `json:"max_attempts"`
+	HealthInterval time.Duration `json:"health_interval"`
+	HealthTimeout time.Duration `json:"health_timeout"`
+	FailureThreshold int `json:"failure_threshold"`
+	RecoveryCooldown time.Duration `json:"recovery_cooldown"`
+	RecoverySuccesses int `json:"recovery_successes"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type Credential struct {
