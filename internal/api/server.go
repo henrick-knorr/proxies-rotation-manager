@@ -486,3 +486,40 @@ func writeError(w http.ResponseWriter,status int,message string) {
 	writeJSON(w,status,map[string]string{"error":message})
 }
 
+
+
+// testProxyConnection performs a real protocol handshake and CONNECT to the
+// configured health target. It never returns proxy credentials or raw errors.
+func (s *Server) testProxyConnection(w http.ResponseWriter, r *http.Request) {
+	if s.proxyTester == nil || s.probeTarget == "" {
+		writeError(w, http.StatusServiceUnavailable, "proxy connectivity testing is not configured")
+		return
+	}
+	proxy, err := s.store.GetProxyForProbe(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "proxy not found")
+		return
+	}
+	group, err := s.store.GetGroup(r.Context(), proxy.GroupID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "proxy group not found")
+		return
+	}
+	timeout := group.HealthTimeout
+	if timeout <= 0 || timeout > time.Minute {
+		timeout = 10 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+	result := s.proxyTester.ProbeEgress(ctx, proxy, s.probeTarget)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"proxy_id": proxy.ID,
+		"group_id": proxy.GroupID,
+		"reachable": result.Reachable,
+		"negotiated": result.Negotiated,
+		"egress": result.Egress,
+		"latency_ms": result.Latency.Milliseconds(),
+		"failure_category": result.FailureCategory,
+		"tested_at": time.Now().UTC(),
+	})
+}
