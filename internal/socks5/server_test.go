@@ -157,3 +157,16 @@ func TestActiveTunnelSnapshotTracksEstablishedSessionsOnly(t *testing.T) {
 	server.untrackTunnel(client)
 	if remaining := server.ActiveTunnels(); len(remaining) != 0 { t.Fatalf("tunnel remained after close: %+v", remaining) }
 }
+
+
+func TestForcedCloseClearsTunnelInventory(t *testing.T) {
+	server := &Server{}
+	client, peer := net.Pipe()
+	defer peer.Close()
+	if !server.track(context.Background(), client) { t.Fatal("client was not tracked") }
+	server.trackTunnel(client, "group-a", "example.com:443", "127.0.0.1:1080", 20*time.Millisecond)
+	server.closeActive()
+	if got := len(server.ActiveTunnels()); got != 0 { t.Fatalf("active tunnels after close=%d want=0", got) }
+	if got := server.Status().ActiveConnections; got != 0 { t.Fatalf("active connections after close=%d want=0", got) }
+	_ = client.Close()
+}
