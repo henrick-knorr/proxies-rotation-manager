@@ -19,7 +19,15 @@ Planning / architecture phase. No runtime functionality is claimed yet.
 - [Per-group rotation and health policies](docs/ROTATION_POLICIES.md)
 - [Data model and management API](docs/DATA_MODEL_AND_API.md)
 - [Security and operations](docs/SECURITY_AND_OPERATIONS.md)
+- [Subscription management and OmniRoute integration extensions](docs/SUBSCRIPTIONS_AND_OMNIROUTE.md)
 - [Implementation roadmap](docs/ROADMAP.md)
+
+## Optional extensions
+
+- Subscription sources can be imported into a selected group and reconciled into the same upstream registry used by manual proxies.
+- Optional group-scoped subscription exports can serve compatible clients; they are distinct from the recommended stable-gateway integration.
+- OmniRoute can register one stable authenticated SOCKS5 endpoint. The gateway, not OmniRoute, owns upstream group selection and rotation.
+- These extensions are planned after the core gateway/registry foundations and are not required to run the core product.
 
 ## Planned deployment
 
