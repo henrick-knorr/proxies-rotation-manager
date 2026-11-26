@@ -1,0 +1,178 @@
+package rotation
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/upstream"
+)
+
+var ErrNoEligibleProxy = errors.New("no eligible upstream proxy in authenticated group")
+
+type Strategy string
+
+const (
+	RoundRobin Strategy = "round_robin"
+	Random Strategy = "random"
+	Weighted Strategy = "weighted"
+	LeastConnections Strategy = "least_connections"
+	LeastUsed Strategy = "least_used"
+	Sticky Strategy = "sticky"
+)
+
+type Policy struct {
+	Strategy Strategy
+	StickyTTL time.Duration
+	LeastUsedWindow time.Duration
+}
+
+type CandidateSource interface {
+	ListGroupProxies(ctx context.Context, groupID string) ([]upstream.Proxy, error)
+}
+
+type stickyEntry struct {
+	proxyID string
+	expires time.Time
+}
+
+type stickyContextKey struct{}
+
+// WithStickyKey attaches an explicit stable identity to a selection request.
+// The gateway should use an authenticated credential ID, never a password.
+func WithStickyKey(ctx context.Context, key string) context.Context {
+	return context.WithValue(ctx, stickyContextKey{}, key)
+}
+
+type Selector struct {
+	source CandidateSource
+	mu sync.Mutex
+	policies map[string]Policy
+	roundRobin map[string]uint64
+	sticky map[string]stickyEntry
+}
+
+func NewSelector(source CandidateSource) *Selector {
+	return &Selector{
+		source: source,
+		policies: make(map[string]Policy),
+		roundRobin: make(map[string]uint64),
+		sticky: make(map[string]stickyEntry),
+	}
+}
+
+func (s *Selector) SetPolicy(groupID string, policy Policy) error {
+	if strings.TrimSpace(groupID) == "" { return errors.New("group ID is required") }
+	switch policy.Strategy {
+	case RoundRobin, Random, Weighted, LeastConnections, LeastUsed, Sticky:
+	default:
+		return fmt.Errorf("unknown rotation strategy %q", policy.Strategy)
+	}
+	if policy.StickyTTL <= 0 { policy.StickyTTL = 10 * time.Minute }
+	if policy.LeastUsedWindow <= 0 { policy.LeastUsedWindow = 15 * time.Minute }
+	s.mu.Lock()
+	s.policies[groupID] = policy
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Selector) Select(ctx context.Context, groupID string) (upstream.Proxy, error) {
+	if s == nil || s.source == nil { return upstream.Proxy{}, ErrNoEligibleProxy }
+	if strings.TrimSpace(groupID) == "" { return upstream.Proxy{}, ErrNoEligibleProxy }
+
+	proxies, err := s.source.ListGroupProxies(ctx, groupID)
+	if err != nil { return upstream.Proxy{}, err }
+	eligible := make([]upstream.Proxy, 0, len(proxies))
+	for _, p := range proxies {
+		if p.ID == "" || !p.Enabled || !p.Healthy || p.Quarantined { continue }
+		if p.MaxConnections > 0 && p.ActiveConnections >= p.MaxConnections { continue }
+		eligible = append(eligible, p)
+	}
+	if len(eligible) == 0 { return upstream.Proxy{}, ErrNoEligibleProxy }
+	sort.Slice(eligible, func(i, j int) bool { return eligible[i].ID < eligible[j].ID })
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	policy, ok := s.policies[groupID]
+	if !ok { policy = Policy{Strategy: RoundRobin} }
+	switch policy.Strategy {
+	case Random:
+		return eligible[rand.Intn(len(eligible))], nil
+	case Weighted:
+		return selectWeighted(eligible)
+	case LeastConnections:
+		return selectLeastConnections(eligible), nil
+	case LeastUsed:
+		return selectLeastUsed(eligible), nil
+	case Sticky:
+		return s.selectSticky(ctx, groupID, eligible, policy), nil
+	case RoundRobin:
+		fallthrough
+	default:
+		key := groupID
+		index := s.roundRobin[key] % uint64(len(eligible))
+		s.roundRobin[key]++
+		return eligible[index], nil
+	}
+}
+
+func selectWeighted(proxies []upstream.Proxy) (upstream.Proxy, error) {
+	var total int64
+	for _, p := range proxies {
+		weight := p.Weight
+		if weight == 0 { weight = 1 }
+		if weight < 0 || weight > 1000000 { return upstream.Proxy{}, fmt.Errorf("proxy %s has invalid weight", p.ID) }
+		total += int64(weight)
+	}
+	if total <= 0 { return upstream.Proxy{}, ErrNoEligibleProxy }
+	pick := rand.Int63n(total)
+	for _, p := range proxies {
+		weight := p.Weight
+		if weight == 0 { weight = 1 }
+		pick -= int64(weight)
+		if pick < 0 { return p, nil }
+	}
+	return proxies[len(proxies)-1], nil
+}
+
+func selectLeastConnections(proxies []upstream.Proxy) upstream.Proxy {
+	best := proxies[0]
+	for _, p := range proxies[1:] {
+		if p.ActiveConnections < best.ActiveConnections ||
+			(p.ActiveConnections == best.ActiveConnections && p.ID < best.ID) {
+			best = p
+		}
+	}
+	return best
+}
+
+func selectLeastUsed(proxies []upstream.Proxy) upstream.Proxy {
+	best := proxies[0]
+	for _, p := range proxies[1:] {
+		if p.SelectionsInWindow < best.SelectionsInWindow ||
+			(p.SelectionsInWindow == best.SelectionsInWindow && p.ID < best.ID) {
+			best = p
+		}
+	}
+	return best
+}
+
+func (s *Selector) selectSticky(ctx context.Context, groupID string, proxies []upstream.Proxy, policy Policy) upstream.Proxy {
+	identity, _ := ctx.Value(stickyContextKey{}).(string)
+	if identity == "" { identity = groupID }
+	key := groupID + ":" + identity
+	now := time.Now()
+	if entry, ok := s.sticky[key]; ok && now.Before(entry.expires) {
+		for _, p := range proxies {
+			if p.ID == entry.proxyID { return p }
+		}
+	}
+	chosen := proxies[0]
+	s.sticky[key] = stickyEntry{proxyID: chosen.ID, expires: now.Add(policy.StickyTTL)}
+	return chosen
+}
