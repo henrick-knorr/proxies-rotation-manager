@@ -53,7 +53,9 @@ type Server struct {
 	Authenticator Authenticator
 	Dialer        Dialer
 	HandshakeTimeout time.Duration
-	RelayTimeout     time.Duration
+	// RelayTimeout is an idle timeout refreshed by successful reads and writes.
+	// Zero disables the relay idle timeout.
+	RelayTimeout time.Duration
 }
 
 func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
@@ -273,26 +275,45 @@ func mapDialError(err error) byte {
 	return repGeneralFail
 }
 
+type idleTimeoutConn struct {
+	net.Conn
+	timeout time.Duration
+}
+
+func (c *idleTimeoutConn) Read(p []byte) (int, error) {
+	if c.timeout > 0 { _ = c.Conn.SetReadDeadline(time.Now().Add(c.timeout)) }
+	return c.Conn.Read(p)
+}
+
+func (c *idleTimeoutConn) Write(p []byte) (int, error) {
+	if c.timeout > 0 { _ = c.Conn.SetWriteDeadline(time.Now().Add(c.timeout)) }
+	return c.Conn.Write(p)
+}
+
 func relay(client, upstream net.Conn, timeout time.Duration) error {
+	clientSide := net.Conn(client)
+	upstreamSide := net.Conn(upstream)
 	if timeout > 0 {
-		_ = client.SetDeadline(time.Now().Add(timeout))
-		_ = upstream.SetDeadline(time.Now().Add(timeout))
+		clientSide = &idleTimeoutConn{Conn:client, timeout:timeout}
+		upstreamSide = &idleTimeoutConn{Conn:upstream, timeout:timeout}
 	}
-	type result struct{ err error }
+	type result struct { err error }
 	done := make(chan result, 2)
 	copyHalf := func(dst, src net.Conn) {
 		_, err := io.Copy(dst, src)
 		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
 			_ = cw.CloseWrite()
 		}
-		done <- result{err: err}
+		done <- result{err:err}
 	}
-	go copyHalf(upstream, client)
-	go copyHalf(client, upstream)
+	go copyHalf(upstreamSide, clientSide)
+	go copyHalf(clientSide, upstreamSide)
 	first := <-done
-	second := <-done
 	if first.err != nil {
-		return first.err
+		_ = client.Close()
+		_ = upstream.Close()
 	}
+	second := <-done
+	if first.err != nil { return first.err }
 	return second.err
 }
