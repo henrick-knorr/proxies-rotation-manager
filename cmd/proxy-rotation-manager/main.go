@@ -191,8 +191,13 @@ func run() error {
 
 
 func healthcheck() error {
+	address:=env("HTTP_LISTEN_ADDR",":8080")
+	host,port,err:=net.SplitHostPort(address)
+	if err!=nil{return fmt.Errorf("invalid HTTP_LISTEN_ADDR for healthcheck: %w",err)}
+	if host==""||host=="0.0.0.0"||host=="::"{host="127.0.0.1"}
+	target:="http://"+net.JoinHostPort(host,port)+"/healthz"
 	client:=&http.Client{Timeout:2*time.Second}
-	response,err:=client.Get("http://127.0.0.1:8080/healthz")
+	response,err:=client.Get(target)
 	if err!=nil{return err}
 	defer response.Body.Close()
 	if response.StatusCode!=http.StatusOK{return fmt.Errorf("health endpoint returned %s",response.Status)}
