@@ -14,7 +14,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 2
+const schemaVersion = 3
 
 type Store struct {
 	db *sql.DB
@@ -109,7 +109,15 @@ func (s *Store) Migrate(ctx context.Context) error {
 			return fmt.Errorf("record schema migration v2: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 2"); err != nil {
+	if current < 3 {
+		if _, err := tx.ExecContext(ctx, "ALTER TABLE proxy_selection_events ADD COLUMN attempt_chain_id TEXT NOT NULL DEFAULT ''"); err != nil {
+			return fmt.Errorf("apply schema migration v3: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(version, applied_at) VALUES(3, ?)", time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+			return fmt.Errorf("record schema migration v3: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 3"); err != nil {
 		return fmt.Errorf("set SQLite user version: %w", err)
 	}
 	if err := tx.Commit(); err != nil { return fmt.Errorf("commit schema migration: %w", err) }
