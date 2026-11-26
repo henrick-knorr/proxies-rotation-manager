@@ -647,3 +647,14 @@ func (s *Store) UpdateProxy(ctx context.Context, id string, update ProxyUpdate) 
 	}
 	return err
 }
+
+
+// PruneAuditEvents removes old audit metadata while preserving a minimum
+// seven-day investigation window.
+func (s *Store) PruneAuditEvents(ctx context.Context, retention time.Duration) (int64, error) {
+	if retention < 7*24*time.Hour { retention = 90*24*time.Hour }
+	cutoff := time.Now().UTC().Add(-retention).Format(time.RFC3339Nano)
+	result, err := s.db.ExecContext(ctx, "DELETE FROM audit_events WHERE occurred_at<?", cutoff)
+	if err != nil { return 0, err }
+	return result.RowsAffected()
+}
