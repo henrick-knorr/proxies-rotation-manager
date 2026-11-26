@@ -771,8 +771,8 @@ func (s *Server) drainGateway(w http.ResponseWriter,r *http.Request) {
 		}
 	}
 	timeout:=request.TimeoutSeconds
-	if timeout==0 { timeout=30 }
-	if timeout<1 || timeout>300 { writeError(w,http.StatusBadRequest,"timeout_seconds must be between 1 and 300");return }
+	if timeout==0 { timeout=20 }
+	if timeout<1 || timeout>20 { writeError(w,http.StatusBadRequest,"timeout_seconds must be between 1 and 20");return }
 	ctx,cancel:=context.WithTimeout(r.Context(),time.Duration(timeout)*time.Second)
 	defer cancel()
 	status,err:=s.gatewayControl.Drain(ctx)
