@@ -327,3 +327,23 @@ func TestGroupUsageReportsPerProxyOutcomesAndBoundsHistory(t *testing.T) {
 	bad := apiRequest(server, token, "GET", "/api/v1/groups/"+group.ID+"/usage?hours=721", "")
 	if bad.Code != http.StatusBadRequest { t.Fatalf("invalid window status=%d want=%d", bad.Code, http.StatusBadRequest) }
 }
+
+
+func TestSuccessfulMutationsCreateSecretSafeAuditEvents(t *testing.T) {
+	server, token := testServer(t)
+	group, err := server.store.CreateGroup(context.Background(), "audit-target", "")
+	if err != nil { t.Fatal(err) }
+	rec := apiRequest(server, token, "POST", "/api/v1/groups/"+group.ID+"/proxies", `{"uri":"socks5://audit-user:audit-password@127.0.0.41:1080"}`)
+	if rec.Code != http.StatusCreated { t.Fatalf("proxy create status=%d body=%s", rec.Code, rec.Body.String()) }
+	audit := apiRequest(server, token, "GET", "/api/v1/audit?limit=20", "")
+	if audit.Code != http.StatusOK { t.Fatalf("audit status=%d body=%s", audit.Code, audit.Body.String()) }
+	body := audit.Body.String()
+	for _, expected := range []string{"admin_api_token", "POST", "api_resource", group.ID, "http_status"} {
+		if !strings.Contains(body, expected) { t.Fatalf("audit missing %q: %s", expected, body) }
+	}
+	for _, secret := range []string{"audit-password", "audit-user", "socks5://"} {
+		if strings.Contains(body, secret) { t.Fatalf("audit leaked request secret %q", secret) }
+	}
+	invalid := apiRequest(server, token, "GET", "/api/v1/audit?limit=501", "")
+	if invalid.Code != http.StatusBadRequest { t.Fatalf("invalid limit status=%d want=%d", invalid.Code, http.StatusBadRequest) }
+}
