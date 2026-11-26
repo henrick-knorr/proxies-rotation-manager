@@ -18,7 +18,7 @@ Exit criteria: specification and scope are agreed before runtime implementation 
 
 ## Phase 1 — Real gateway foundation
 
-Current progress: the reusable authenticated SOCKS5 CONNECT protocol core and initial protocol tests have been added under `internal/socks5`. Application wiring, production credential/group resolution, upstream adapters, relay lifecycle hardening, and end-to-end verification remain outstanding. This is an implementation increment, not a completed gateway.
+Current progress: committed packages now include the authenticated SOCKS5 CONNECT server (`internal/socks5`), SOCKS5/HTTP CONNECT/HTTPS outbound adapters (`internal/upstream`), per-group rotation selection (`internal/rotation`), and global/per-group tunnel limits (`internal/limits`). Connection-establishment failover excludes previously failed candidates and never retries after relay begins. Sticky selection receives the inbound username as its identity key. Initial tests cover protocol relay, adapter handshakes, failover, rotation, group isolation, and limits. Tests have not yet been executed. Production credential persistence, SQLite registry, API/application wiring, health state, Docker runtime, dashboard, and end-to-end verification remain outstanding.
 
 - Implement Go service skeleton and configuration/bootstrap handling.
 - Implement SOCKS5 listener with mandatory inbound username/password authentication.
