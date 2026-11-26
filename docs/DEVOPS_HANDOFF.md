@@ -129,3 +129,14 @@ Do not mark this checkpoint production-ready until:
 - `GET /api/v1/audit?limit=100`: latest successful management mutations, capped at 500. Audit records contain method, resource identifier, timestamp, and HTTP status only. Request bodies and proxy credentials are deliberately not recorded.
 - Audit metadata is pruned hourly; default retention is 90 days. Set `AUDIT_EVENT_RETENTION` to a duration (minimum accepted retention is seven days; shorter values fall back to 90 days).
 - Audit writes are best-effort after successful mutations; audit persistence failure does not roll back an already-completed management operation. DevOps should verify database permissions and inspect audit continuity during restart/backup tests.
+
+
+## Gateway operational controls
+
+All endpoints require the management bearer token.
+
+- `GET /api/v1/gateway/status`: reports admission pause state and current client socket count. The count includes in-progress SOCKS handshakes and established tunnels; no client address or identity is exposed.
+- `POST /api/v1/gateway/pause`: stops admitting new sessions while existing sessions remain connected.
+- `POST /api/v1/gateway/resume`: re-enables admission.
+- `POST /api/v1/gateway/drain`: pauses admission and waits for existing client sockets to close. An optional body `{"timeout_seconds":20}` is accepted from 1–20 seconds (default 20). On timeout remaining client sockets are force-closed; the gateway remains paused. On successful drain it also remains paused until explicitly resumed.
+- Controls are global to this single gateway process, not per group. Validate in staging/maintenance windows; do not use pause or drain casually on a live customer endpoint.
