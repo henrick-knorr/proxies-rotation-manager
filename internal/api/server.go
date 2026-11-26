@@ -102,6 +102,12 @@ func securityHeaders(next http.Handler)http.Handler {
 }
 
 func (s *Server) healthz(w http.ResponseWriter,r *http.Request) {
+	ctx,cancel:=context.WithTimeout(r.Context(),time.Second)
+	defer cancel()
+	if err:=s.store.DB().PingContext(ctx);err!=nil{
+		writeError(w,http.StatusServiceUnavailable,"storage unavailable")
+		return
+	}
 	writeJSON(w,http.StatusOK,map[string]string{"status":"ok"})
 }
 
