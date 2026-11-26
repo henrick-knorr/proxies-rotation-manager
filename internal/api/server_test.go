@@ -117,3 +117,26 @@ func TestProxyImportPreviewValidatesAndFindsDuplicates(t *testing.T) {
 	if len(result.Rows)!=3{t.Fatalf("expected blank lines to be ignored, got %d rows",len(result.Rows))}
 	if strings.Contains(rec.Body.String(),"secret")||strings.Contains(rec.Body.String(),"pass"){t.Fatal("preview leaked proxy credentials")}
 }
+
+
+func TestProxyImportCommitIsAtomic(t *testing.T) {
+	server, token := testServer(t)
+	group, err := server.store.CreateGroup(context.Background(), "import-commit", "")
+	if err != nil { t.Fatal(err) }
+
+	body := `{"lines":["socks5://u1:p1@127.0.0.1:1080","http://u2:p2@127.0.0.2:8080"]}`
+	rec := apiRequest(server, token, "POST", "/api/v1/groups/"+group.ID+"/proxies/import", body)
+	if rec.Code != http.StatusCreated { t.Fatalf("import status=%d body=%s", rec.Code, rec.Body.String()) }
+	var result struct { Created int `json:"created"` }
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil { t.Fatal(err) }
+	if result.Created != 2 { t.Fatalf("created=%d want=2", result.Created) }
+
+	// The first row is new, but the second duplicates an existing row. Neither
+	// may be committed when any member of the batch conflicts.
+	conflict := `{"lines":["socks5://u3:p3@127.0.0.3:1080","socks5://u1:changed@127.0.0.1:1080"]}`
+	rec = apiRequest(server, token, "POST", "/api/v1/groups/"+group.ID+"/proxies/import", conflict)
+	if rec.Code != http.StatusConflict { t.Fatalf("conflict status=%d body=%s", rec.Code, rec.Body.String()) }
+	proxies, err := server.store.ListGroupProxiesSummary(context.Background(), group.ID)
+	if err != nil { t.Fatal(err) }
+	if len(proxies) != 2 { t.Fatalf("partial batch persisted: proxy count=%d want=2", len(proxies)) }
+}
