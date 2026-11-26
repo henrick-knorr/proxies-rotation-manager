@@ -145,7 +145,7 @@ func (m *Monitor) BeginProbe(groupID, proxyID string, now time.Time) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := recordKey(groupID, proxyID)
-	if m.inFlight[key] { return false }
+	if _, inFlight := m.inFlight[key]; inFlight { return false }
 	r, ok := m.records[key]
 	if !ok || r.State == Unknown {
 		m.inFlight[key] = r.LastCheck
