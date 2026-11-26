@@ -275,7 +275,12 @@ func (s *Server) previewProxyImport(w http.ResponseWriter,r *http.Request) {
 	token:=base64.RawURLEncoding.EncodeToString(rawToken)
 	s.importMu.Lock()
 	now:=time.Now()
-	for key,preview:=range s.importPreviews {if now.After(preview.expiresAt){delete(s.importPreviews,key)}}
+	for key,preview:=range s.importPreviews {
+		if now.After(preview.expiresAt) {
+			clearImportPreview(&preview)
+			delete(s.importPreviews,key)
+		}
+	}
 	if len(s.importPreviews)>=128 {
 		s.importMu.Unlock()
 		writeError(w,http.StatusTooManyRequests,"too many outstanding import previews; retry shortly")
@@ -293,12 +298,16 @@ func (s *Server) commitProxyImport(w http.ResponseWriter, r *http.Request) {
 	groupID:=r.PathValue("id")
 	s.importMu.Lock()
 	preview,ok:=s.importPreviews[request.PreviewToken]
-	if ok {delete(s.importPreviews,request.PreviewToken)}
+	if ok {
+		delete(s.importPreviews,request.PreviewToken)
+	}
 	s.importMu.Unlock()
 	if !ok || time.Now().After(preview.expiresAt) {
+		clearImportPreview(&preview)
 		writeError(w,http.StatusGone,"import preview is missing, expired, or already used; preview the batch again")
 		return
 	}
+	defer clearImportPreview(&preview)
 	if preview.groupID!=groupID {
 		writeError(w,http.StatusForbidden,"import preview belongs to a different group")
 		return
@@ -309,6 +318,13 @@ func (s *Server) commitProxyImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w,http.StatusCreated,map[string]any{"group_id":groupID,"created":len(ids),"proxy_ids":ids})
+}
+
+func clearImportPreview(preview *importPreview) {
+	for i := range preview.records {
+		preview.records[i].Password = ""
+	}
+	preview.records = nil
 }
 
 func proxyImportKey(protocol,host string,port uint16,username string)string {
