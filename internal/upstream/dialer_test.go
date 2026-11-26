@@ -21,6 +21,18 @@ func (s fixedSelector) Select(_ context.Context, groupID string) (Proxy, error) 
 	return p, nil
 }
 
+type recordedAttempt struct {
+	proxyID string
+	attempt int
+	result string
+	category string
+	duration time.Duration
+}
+type metricsRecorder struct { events []recordedAttempt }
+func (m *metricsRecorder) UpstreamAttemptCompleted(_ context.Context, _ string, proxyID string, attempt int, result, category string, duration time.Duration) {
+	m.events = append(m.events, recordedAttempt{proxyID:proxyID,attempt:attempt,result:result,category:category,duration:duration})
+}
+
 type candidateSequence struct { proxies []Proxy }
 func (s candidateSequence) Select(ctx context.Context, groupID string) (Proxy, error) {
 	excluded := ExcludedProxyIDs(ctx)
@@ -93,12 +105,14 @@ func TestSOCKS5UpstreamConnectAndRelay(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	closedAddr := closed.Addr().(*net.TCPAddr)
 	_ = closed.Close()
+	metrics := &metricsRecorder{}
 	d := &Dialer{
 		Selector:candidateSequence{proxies:[]Proxy{
 			{ID:"bad", GroupID:"group-1", Protocol:"socks5", Host:"127.0.0.1", Port:uint16(closedAddr.Port)},
 			{ID:"p1", GroupID:"group-1", Protocol:"socks5", Host:proxyHost, Port:uint16(proxyPort)},
 		}},
 		MaxAttempts:2,
+		MetricsObserver:metrics,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -109,6 +123,13 @@ func TestSOCKS5UpstreamConnectAndRelay(t *testing.T) {
 	buf := make([]byte, len("socks5 relay"))
 	if _, err := io.ReadFull(conn, buf); err != nil { t.Fatal(err) }
 	if string(buf) != "socks5 relay" { t.Fatalf("unexpected echo %q", buf) }
+	if len(metrics.events) != 2 { t.Fatalf("recorded %d attempt metrics, want 2: %#v", len(metrics.events), metrics.events) }
+	if metrics.events[0].proxyID != "bad" || metrics.events[0].attempt != 1 || metrics.events[0].result != "failed" || metrics.events[0].duration <= 0 {
+		t.Fatalf("first failed attempt was not attributed: %#v", metrics.events[0])
+	}
+	if metrics.events[1].proxyID != "p1" || metrics.events[1].attempt != 2 || metrics.events[1].result != "connected" || metrics.events[1].duration <= 0 {
+		t.Fatalf("successful retry was not attributed: %#v", metrics.events[1])
+	}
 }
 
 func TestHTTPConnectUpstreamAndRelay(t *testing.T) {
