@@ -303,7 +303,7 @@ func readConnectRequest(conn net.Conn) (string, uint16, error) {
 			return "", 0, err
 		}
 		host = string(domain)
-		if strings.ContainsAny(host,"\r\n\t ") {
+		if strings.ContainsAny(host,"\x00\r\n\t ") {
 			_ = writeReply(conn, repAddressType, nil)
 			return "", 0, fmt.Errorf("invalid SOCKS5 domain characters")
 		}
