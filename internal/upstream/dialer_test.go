@@ -26,11 +26,12 @@ type recordedAttempt struct {
 	attempt int
 	result string
 	category string
+	chainID string
 	duration time.Duration
 }
 type metricsRecorder struct { events []recordedAttempt }
-func (m *metricsRecorder) UpstreamAttemptCompleted(_ context.Context, _ string, proxyID string, attempt int, result, category string, duration time.Duration) {
-	m.events = append(m.events, recordedAttempt{proxyID:proxyID,attempt:attempt,result:result,category:category,duration:duration})
+func (m *metricsRecorder) UpstreamAttemptCompleted(_ context.Context, _ string, proxyID, chainID string, attempt int, result, category string, duration time.Duration) {
+	m.events = append(m.events, recordedAttempt{proxyID:proxyID,attempt:attempt,result:result,category:category,chainID:chainID,duration:duration})
 }
 
 type candidateSequence struct { proxies []Proxy }
@@ -124,10 +125,10 @@ func TestSOCKS5UpstreamConnectAndRelay(t *testing.T) {
 	if _, err := io.ReadFull(conn, buf); err != nil { t.Fatal(err) }
 	if string(buf) != "socks5 relay" { t.Fatalf("unexpected echo %q", buf) }
 	if len(metrics.events) != 2 { t.Fatalf("recorded %d attempt metrics, want 2: %#v", len(metrics.events), metrics.events) }
-	if metrics.events[0].proxyID != "bad" || metrics.events[0].attempt != 1 || metrics.events[0].result != "failed" || metrics.events[0].duration <= 0 {
+	if metrics.events[0].proxyID != "bad" || metrics.events[0].attempt != 1 || metrics.events[0].result != "failed" || metrics.events[0].duration <= 0 || metrics.events[0].chainID == "" {
 		t.Fatalf("first failed attempt was not attributed: %#v", metrics.events[0])
 	}
-	if metrics.events[1].proxyID != "p1" || metrics.events[1].attempt != 2 || metrics.events[1].result != "connected" || metrics.events[1].duration <= 0 {
+	if metrics.events[1].proxyID != "p1" || metrics.events[1].attempt != 2 || metrics.events[1].result != "connected" || metrics.events[1].duration <= 0 || metrics.events[1].chainID == "" || metrics.events[0].chainID != metrics.events[1].chainID {
 		t.Fatalf("successful retry was not attributed: %#v", metrics.events[1])
 	}
 }
