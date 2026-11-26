@@ -54,18 +54,17 @@ Management endpoints are versioned under /api/v1 and require dashboard/admin aut
 Credential creation returns a generated or supplied secret once. Later reads never return it.
 
 ### Proxies and imports
-- GET /api/v1/proxies?group_id=...
-- POST /api/v1/proxies
-- GET /api/v1/proxies/{proxyID}
-- PATCH /api/v1/proxies/{proxyID}
-- DELETE /api/v1/proxies/{proxyID}
-- POST /api/v1/proxies/import/preview
-- POST /api/v1/proxies/import/commit
-- POST /api/v1/proxies/{proxyID}/test
+- GET /api/v1/groups/{groupID}/proxies (implemented)
+- POST /api/v1/groups/{groupID}/proxies (implemented)
+- PATCH /api/v1/proxies/{proxyID} (implemented: enable/disable)
+- DELETE /api/v1/proxies/{proxyID} (implemented)
+- POST /api/v1/groups/{groupID}/proxies/import/preview (implemented: URI preview only)
+- GET /api/v1/groups/{groupID}/stats (implemented: summary counts)
 
-Import preview returns row number, parsed non-secret fields, validation result, duplicate status, and safe error text. Commit requires a preview token or equivalent validated payload so committed rows match the reviewed preview. Support skip-duplicates and explicit update-existing modes; never overwrite credentials unexpectedly.
+The implemented preview accepts up to 500 URI lines (`socks5://`, `http://`, `https://`), ignores blank and comment lines, validates each URI, detects duplicates against the target group and within the submitted batch, and returns only non-secret parsed fields. Preview is read-only. Atomic commit, preview-token binding, CSV parsing, row selection, and update-existing behavior are not implemented yet.
 
 ### Policies, health, and operations
+- GET /api/v1/groups/{groupID}/stats (implemented: group status, proxy enabled/disabled and health counts, credential enabled/disabled counts)
 - GET /api/v1/groups/{groupID}/stats (implemented per-group proxy health and credential counts)
 - GET /api/v1/groups/{groupID}/policy
 - PUT /api/v1/groups/{groupID}/policy
