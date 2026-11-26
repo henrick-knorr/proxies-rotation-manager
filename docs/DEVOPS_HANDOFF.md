@@ -1,0 +1,116 @@
+# DevOps Debugging and Test Handoff
+
+Checkpoint: 2026-11-26
+
+This handoff describes the current backend implementation checkpoint. It is intended for engineering validation, not production approval. The source and regression tests are committed, but this environment could not clone the repository or download Go modules because outbound DNS/network access to GitHub and the Go module proxy was unavailable. No claim is made that `go test`, `go build`, or Docker build has passed.
+
+## Repository and constraints
+
+- Repository: `henrick-knorr/proxies-rotation-manager`
+- Branch: `main`
+- Go: 1.23+
+- Database: SQLite
+- Runtime: one Docker application container
+- No GitHub Actions or hosted CI workflows; run checks manually.
+- Keep `.env`, `secrets/encryption_key`, database files, and real proxy credentials out of commits and logs.
+
+## First validation pass
+
+Run these from the repository root in a Go 1.23+ environment with module proxy access:
+
+```sh
+go mod tidy
+make fmt
+go test ./...
+go vet ./...
+make build
+```
+
+Review and commit the generated `go.sum` after verifying dependency versions. Then validate the container:
+
+```sh
+docker compose config
+docker compose build --no-cache
+docker compose up -d
+docker compose ps
+docker compose logs --tail=200 proxy-rotation-manager
+```
+
+Confirm the service is healthy:
+
+```sh
+curl -fsS http://127.0.0.1:8080/healthz
+```
+
+Expected response: HTTP 200 with `{"status":"ok"}`.
+
+## Configuration prerequisites
+
+Create `.env` with:
+- `ADMIN_API_TOKEN`: at least 32 characters, random, private.
+- `HEALTH_PROBE_TARGET`: operator-approved `host:port` reachable through upstream proxies.
+
+Create `secrets/encryption_key` as a persistent 32-byte encryption key in the format accepted by `security.LoadEncryptionKey`. Preserve it with the database backup. Losing it makes stored upstream passwords unrecoverable.
+
+Port 1080 is the authenticated SOCKS5 listener. Port 8080 is the bearer-token management API and health endpoint; there is no React dashboard yet. Restrict port 8080 to a trusted management network or TLS reverse proxy.
+
+## API smoke-test sequence
+
+All management requests require `Authorization: Bearer $ADMIN_API_TOKEN`.
+
+1. Create a group with `POST /api/v1/groups`; save the returned group ID.
+2. Read group policy with `GET /api/v1/groups/{id}/policy`.
+3. Create an inbound credential with `POST /api/v1/groups/{id}/credentials`; save the one-time password securely.
+4. Add one upstream with `POST /api/v1/groups/{id}/proxies`.
+5. Check `GET /api/v1/groups/{id}/stats` and `GET /api/v1/groups/{id}/health`.
+6. Preview a batch with `POST /api/v1/groups/{id}/proxies/import/preview`. Confirm invalid rows and duplicates are reported without returning usernames' passwords or proxy passwords.
+7. Copy the returned `preview_token`; commit it using `POST /api/v1/groups/{id}/proxies/import` with body `{"preview_token":"..."}`. Confirm the token cannot be reused and a token from another group is rejected.
+8. Update a group policy with `PUT /api/v1/groups/{id}/policy`; read it back and confirm the runtime hook applies it.
+9. Verify group isolation by creating a second group and credential. A credential from group A must never select group B's upstream.
+
+The import preview token is group-bound, one-time, expires after 10 minutes, and is held in memory. A process restart invalidates outstanding preview tokens. The commit transaction rechecks duplicates to prevent stale-preview races and rejects the complete batch rather than partially inserting it.
+
+## SOCKS5 end-to-end checks
+
+After adding an upstream that is reachable and passes its health probe, test from a client machine:
+
+```sh
+curl --proxy socks5h://INBOUND_USER:INBOUND_PASSWORD@GATEWAY_HOST:1080 https://api.ipify.org
+```
+
+Run repeated requests as separate new SOCKS5 connections and confirm the observed exit changes according to the selected strategy and pool health. Do not expect rotation inside an already-established TCP tunnel or a client-side pooled connection. Test failure before tunnel establishment to confirm bounded failover; after relay begins, the gateway must not replay application payload through another upstream.
+
+Test each supported upstream protocol independently:
+- SOCKS5
+- HTTP CONNECT
+- HTTPS proxy transport
+
+Also test bad inbound credentials, disabled credentials, disabled groups, empty groups, unhealthy/quarantined proxies, upstream authentication failures, connection caps, idle timeout, client disconnect, and SIGTERM shutdown.
+
+## Regression areas added in this checkpoint
+
+- Atomic proxy batch persistence: any duplicate or invalid record aborts the transaction.
+- Preview-token binding: only the reviewed server-side batch can be committed; tokens are one-time and group-bound.
+- Health probe cancellation: cancelling during queue wait or jitter must release the in-flight reservation and restore the previous probe schedule.
+- Per-group health detail API: persisted health state and redacted diagnostics are returned without upstream secrets.
+- Per-group policy read API: persisted effective policy values can be retrieved.
+
+## Known gaps before production release
+
+- No React/TypeScript dashboard; port 8080 is API-only.
+- CSV parsing, row selection, and update-existing import reconciliation are not implemented.
+- No complete active-tunnel/failover event/latency/per-proxy usage dashboard.
+- No subscription source manager or OmniRoute guided setup; these remain optional extensions.
+- Graceful draining of active tunnels is not implemented; shutdown closes active sockets.
+- A committed `go.sum` is not present at this checkpoint; generate and review it with `go mod tidy`.
+- Full unit, integration, race, load, soak, Docker, backup/restore, and restart testing remain to be run.
+
+## Exit criteria for the debugging handoff
+
+Do not mark this checkpoint production-ready until:
+- `gofmt`, `go test ./...`, `go vet ./...`, and `go build ./...` pass.
+- Docker Compose builds and starts with non-root/read-only settings.
+- All API smoke tests and SOCKS5 end-to-end tests pass.
+- Two-group isolation, proxy failover, health recovery, and connection limits pass.
+- No credentials or encrypted secret material appear in logs, API list/detail responses, or diagnostics.
+- SIGTERM shutdown and restart behavior are documented and verified.
