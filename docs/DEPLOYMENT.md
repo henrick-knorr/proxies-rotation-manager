@@ -136,3 +136,17 @@ Policy updates are applied to the live rotation selector, health monitor, and gr
 - Failover is limited to upstream connection establishment; the gateway never replays application payload after relay begins.
 - The current API token is an operator-level bearer secret. Rotate it by updating the environment and restarting the container.
 - No GitHub Actions or hosted CI is used. Run `make fmt`, `make test`, and `make build` in a Go 1.23+ environment before deployment.
+
+
+### Commit a validated URI batch
+
+After reviewing the preview, submit the URI lines to the authenticated commit endpoint:
+
+```sh
+curl -X POST "$API/api/v1/groups/$GROUP_ID/proxies/import" \\
+  -H "Authorization: Bearer $ADMIN_TOKEN" \\
+  -H 'Content-Type: application/json' \\
+  --data '{"lines":["socks5://user:password@proxy.example:1080","http://proxy2.example:8080"]}'
+```
+
+The commit is all-or-n-nothing: any invalid URI or duplicate (including a duplicate already in the group) rejects the complete batch. Blank lines and lines beginning with `#` are ignored. The current importer accepts URI lines, not CSV, and does not apply row-level selections.
