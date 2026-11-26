@@ -243,3 +243,47 @@ func TestProxyConnectionTestUnavailableWithoutTester(t *testing.T) {
 		t.Fatalf("status=%d want=%d body=%s", rec.Code, http.StatusServiceUnavailable, rec.Body.String())
 	}
 }
+
+
+func TestProxyPatchUpdatesEndpointAndMetadataWithoutSecretLeak(t *testing.T) {
+	server, token := testServer(t)
+	group, err := server.store.CreateGroup(context.Background(), "proxy-patch", "")
+	if err != nil { t.Fatal(err) }
+	record, err := storage.ParseProxyRecord("http://old-user:old-secret@127.0.0.10:8080", group.ID)
+	if err != nil { t.Fatal(err) }
+	proxyID, err := server.store.CreateProxy(context.Background(), record)
+	if err != nil { t.Fatal(err) }
+
+	body := `{"uri":"socks5://new-user:new-secret@127.0.0.11:1081","enabled":false,"weight":7,"max_connections":4,"tags":["premium"],"provider":"provider-a","region":"us-east","notes":"updated"}`
+	rec := apiRequest(server, token, "PATCH", "/api/v1/proxies/"+proxyID, body)
+	if rec.Code != http.StatusOK { t.Fatalf("patch status=%d body=%s", rec.Code, rec.Body.String()) }
+
+	proxies, err := server.store.ListGroupProxiesSummary(context.Background(), group.ID)
+	if err != nil { t.Fatal(err) }
+	if len(proxies) != 1 { t.Fatalf("proxy count=%d want=1", len(proxies)) }
+	got := proxies[0]
+	if got.Protocol != "socks5" || got.Host != "127.0.0.11" || got.Port != 1081 ||
+		got.Username != "new-user" || got.Enabled || got.Weight != 7 || got.MaxConnections != 4 {
+		t.Fatalf("proxy patch not persisted: %+v", got)
+	}
+	internal, err := server.store.GetProxyForProbe(context.Background(), proxyID)
+	if err != nil { t.Fatal(err) }
+	if internal.Password != "new-secret" { t.Fatalf("updated upstream secret was not encrypted/persisted: %q", internal.Password) }
+	if strings.Contains(rec.Body.String(), "new-secret") || strings.Contains(rec.Body.String(), "new-user") {
+		t.Fatal("proxy patch response leaked credentials")
+	}
+}
+
+func TestProxyPatchRejectsEmptyAndInvalidUpdates(t *testing.T) {
+	server, token := testServer(t)
+	group, err := server.store.CreateGroup(context.Background(), "proxy-patch-invalid", "")
+	if err != nil { t.Fatal(err) }
+	record, err := storage.ParseProxyRecord("http://127.0.0.12:8080", group.ID)
+	if err != nil { t.Fatal(err) }
+	proxyID, err := server.store.CreateProxy(context.Background(), record)
+	if err != nil { t.Fatal(err) }
+	for _, body := range []string{`{}`, `{"weight":-1}`, `{"uri":"ftp://127.0.0.1:21"}`} {
+		rec := apiRequest(server, token, "PATCH", "/api/v1/proxies/"+proxyID, body)
+		if rec.Code != http.StatusBadRequest { t.Fatalf("body=%s status=%d want=%d", body, rec.Code, http.StatusBadRequest) }
+	}
+}
