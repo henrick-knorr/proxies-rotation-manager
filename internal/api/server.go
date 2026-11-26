@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"runtime"
 	"strings"
 	"strconv"
 	"sync"
@@ -111,6 +112,7 @@ func (s *Server) Handler()http.Handler {
 	mux.Handle("GET /api/v1/groups/{id}/policy",s.protect(http.HandlerFunc(s.getPolicy)))
 	mux.Handle("PUT /api/v1/groups/{id}/policy",s.protect(http.HandlerFunc(s.updatePolicy)))
 	mux.Handle("GET /api/v1/audit", s.protect(http.HandlerFunc(s.listAuditEvents)))
+	mux.Handle("GET /api/v1/diagnostics",s.protect(http.HandlerFunc(s.diagnosticBundle)))
 	mux.Handle("GET /api/v1/gateway/status",s.protect(http.HandlerFunc(s.gatewayStatus)))
 	mux.Handle("POST /api/v1/gateway/pause",s.protect(http.HandlerFunc(s.pauseGateway)))
 	mux.Handle("POST /api/v1/gateway/resume",s.protect(http.HandlerFunc(s.resumeGateway)))
@@ -746,6 +748,102 @@ func (s *Server) listAuditEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"events":events})
+}
+
+// diagnosticBundle returns a bounded, secret-redacted snapshot for operator support.
+func (s *Server) diagnosticBundle(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	if err := s.store.DB().PingContext(ctx); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "storage unavailable")
+		return
+	}
+	type diagnosticProxy struct {
+		ID string `json:"id"`
+		Protocol string `json:"protocol"`
+		Host string `json:"host"`
+		Port uint16 `json:"port"`
+		Enabled bool `json:"enabled"`
+		Weight int `json:"weight"`
+		MaxConnections int `json:"max_connections"`
+		HealthState string `json:"health_state"`
+	}
+	type diagnosticGroup struct {
+		ID string `json:"id"`
+		Name string `json:"name"`
+		Enabled bool `json:"enabled"`
+		RotationStrategy string `json:"rotation_strategy"`
+		Policy groupResponse `json:"policy"`
+		ProxyCount int `json:"proxy_count"`
+		CredentialCount int `json:"credential_count"`
+		EnabledCredentialCount int `json:"enabled_credential_count"`
+		HealthCounts map[string]int `json:"health_counts"`
+		Proxies []diagnosticProxy `json:"proxies"`
+		ProxiesTruncated bool `json:"proxies_truncated"`
+	}
+	groups, err := s.store.ListGroups(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load diagnostic groups")
+		return
+	}
+	result := make([]diagnosticGroup, 0, len(groups))
+	for _, group := range groups {
+		proxies, err := s.store.ListGroupProxiesSummary(ctx, group.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "could not load diagnostic proxies")
+			return
+		}
+		credentials, err := s.store.ListGroupCredentials(ctx, group.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "could not load diagnostic credentials")
+			return
+		}
+		snapshots, err := s.store.LoadGroupHealth(ctx, group.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "could not load diagnostic health")
+			return
+		}
+		item := diagnosticGroup{
+			ID: group.ID, Name: group.Name, Enabled: group.Enabled,
+			RotationStrategy: group.RotationStrategy, Policy: toGroupResponse(group),
+			ProxyCount: len(proxies), CredentialCount: len(credentials),
+			HealthCounts: map[string]int{"healthy":0,"degraded":0,"quarantined":0,"unhealthy":0,"unknown":0},
+			Proxies: make([]diagnosticProxy, 0, min(len(proxies), 200)),
+			ProxiesTruncated: len(proxies) > 200,
+		}
+		for _, credential := range credentials {
+			if credential.Enabled { item.EnabledCredentialCount++ }
+		}
+		healthByProxy := make(map[string]string, len(snapshots))
+		for _, snapshot := range snapshots {
+			state := string(snapshot.State)
+			if _, ok := item.HealthCounts[state]; !ok { state = "unknown" }
+			item.HealthCounts[state]++
+			healthByProxy[snapshot.ProxyID] = state
+		}
+		for index, proxy := range proxies {
+			state := healthByProxy[proxy.ID]
+			if state == "" { state = "unknown" }
+			if index < 200 {
+				item.Proxies = append(item.Proxies, diagnosticProxy{
+					ID:proxy.ID, Protocol:proxy.Protocol, Host:proxy.Host, Port:proxy.Port,
+					Enabled:proxy.Enabled, Weight:proxy.Weight, MaxConnections:proxy.MaxConnections, HealthState:state,
+				})
+			}
+		}
+		result = append(result, item)
+	}
+	var gateway any
+	if s.gatewayControl != nil { gateway = s.gatewayControl.Status() }
+	writeJSON(w, http.StatusOK, map[string]any{
+		"generated_at":time.Now().UTC(),
+		"service":map[string]any{"go_version":runtime.Version(),"goos":runtime.GOOS,"goarch":runtime.GOARCH,"num_cpu":runtime.NumCPU()},
+		"storage":map[string]any{"reachable":true},
+		"gateway":gateway,
+		"group_count":len(result),
+		"groups":result,
+		"redactions":[]string{"inbound usernames and password hashes","upstream usernames and passwords","proxy URIs","admin API token","encryption key","request bodies"},
+	})
 }
 
 func (s *Server) gatewayStatus(w http.ResponseWriter,r *http.Request) {
