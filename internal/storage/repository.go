@@ -328,6 +328,24 @@ func (s *Store) RecordSelection(ctx context.Context,groupID,proxyID,result,failu
 	return err
 }
 
+// RecordSelectionDetailed persists one upstream establishment attempt. The
+// duration excludes client-side relay time and never stores destination data.
+func (s *Store) RecordSelectionDetailed(ctx context.Context, groupID, proxyID string, result, failureCategory string, duration time.Duration, attempt int) error {
+	if groupID == "" || proxyID == "" { return errors.New("selection event requires group and proxy IDs") }
+	if result != "connected" && result != "failed" { return errors.New("invalid selection result") }
+	if duration < 0 { duration = 0 }
+	if duration > 10*time.Minute { duration = 10*time.Minute }
+	if attempt < 1 { attempt = 1 }
+	_, err := s.db.ExecContext(ctx, "INSERT INTO proxy_selection_events(group_id,proxy_id,selected_at,result,failure_category,duration_ms,attempt_number) VALUES(?,?,?,?,?,?,?)",
+		groupID, proxyID, formatSortableTime(time.Now()), result, failureCategory, duration.Milliseconds(), attempt)
+	return err
+}
+
+// UpstreamAttemptCompleted implements upstream.AttemptMetricsObserver.
+func (s *Store) UpstreamAttemptCompleted(ctx context.Context, groupID, proxyID string, attempt int, result, failureCategory string, duration time.Duration) {
+	_ = s.RecordSelectionDetailed(ctx, groupID, proxyID, result, failureCategory, duration, attempt)
+}
+
 func boolInt(value bool)int{if value{return 1};return 0}
 
 func formatSortableTime(value time.Time)string {
