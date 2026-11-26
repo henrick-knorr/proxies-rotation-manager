@@ -75,6 +75,7 @@ type GroupPolicy struct {
 type ProxySummary struct {
 	ID string `json:"id"`
 	GroupID string `json:"group_id"`
+	UpdatedAt time.Time `json:"-"`
 	Protocol string `json:"protocol"`
 	Host string `json:"host"`
 	Port uint16 `json:"port"`
@@ -395,15 +396,17 @@ func (s *Store) DeleteCredential(ctx context.Context,id string)error {
 }
 
 func (s *Store) ListGroupProxiesSummary(ctx context.Context,groupID string)([]ProxySummary,error) {
-	rows,err:=s.db.QueryContext(ctx,"SELECT p.id,p.group_id,p.protocol,p.host,p.port,p.auth_username,p.enabled,p.weight,p.max_connections,COALESCE(h.state,'unknown') FROM upstream_proxies p LEFT JOIN proxy_health h ON h.proxy_id=p.id WHERE p.group_id=? ORDER BY p.id",groupID)
+	rows,err:=s.db.QueryContext(ctx,"SELECT p.id,p.group_id,p.protocol,p.host,p.port,p.auth_username,p.enabled,p.weight,p.max_connections,COALESCE(h.state,'unknown'),p.updated_at FROM upstream_proxies p LEFT JOIN proxy_health h ON h.proxy_id=p.id WHERE p.group_id=? ORDER BY p.id",groupID)
 	if err!=nil{return nil,err}
 	defer rows.Close()
 	out:=make([]ProxySummary,0)
 	for rows.Next(){
 		var p ProxySummary
 		var port,enabled int
-		if err:=rows.Scan(&p.ID,&p.GroupID,&p.Protocol,&p.Host,&port,&p.Username,&enabled,&p.Weight,&p.MaxConnections,&p.HealthState);err!=nil{return nil,err}
+		var updated string
+		if err:=rows.Scan(&p.ID,&p.GroupID,&p.Protocol,&p.Host,&port,&p.Username,&enabled,&p.Weight,&p.MaxConnections,&p.HealthState,&updated);err!=nil{return nil,err}
 		p.Port=uint16(port);p.Enabled=enabled==1
+		p.UpdatedAt,_=time.Parse(time.RFC3339Nano,updated)
 		out=append(out,p)
 	}
 	return out,rows.Err()
