@@ -77,7 +77,7 @@ func NewServer(store *storage.Store,adminToken string)(*Server,error) {
 	return &Server{store:store,adminToken:adminToken,importPreviews:make(map[string]importPreview)},nil
 }
 
-func (s *Server) SetGatewayControl(control interface { Status() socks5.GatewayStatus; Pause() socks5.GatewayStatus; Resume() socks5.GatewayStatus; Drain(context.Context) (socks5.GatewayStatus,error) }) { s.gatewayControl = control }
+func (s *Server) SetGatewayControl(control interface { Status() socks5.GatewayStatus; ActiveTunnels() []socks5.ActiveTunnel; Pause() socks5.GatewayStatus; Resume() socks5.GatewayStatus; Drain(context.Context) (socks5.GatewayStatus,error) }) { s.gatewayControl = control }
 
 func (s *Server) SetPolicyUpdatedHook(hook func(context.Context,string)error) { s.policyUpdated=hook }
 
