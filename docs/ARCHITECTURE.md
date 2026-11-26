@@ -31,10 +31,12 @@ Rotation strategy and health/failover settings are independently configurable pe
 
 ## 4. Upstream protocols
 
-Initial support:
+Planned first-release support:
 - SOCKS5, with optional username/password authentication.
 - HTTP proxy, including HTTP CONNECT tunneling.
-- HTTPS proxy transport only if supported by the chosen implementation and verified by integration tests.
+- HTTPS proxy transport using TLS to the HTTP proxy.
+
+Initial adapter code for all three has been committed under `internal/upstream`; protocol support is not considered verified until the committed tests are executed and end-to-end integration tests pass. Do not advertise a protocol as production-ready solely because its adapter exists.
 
 SOCKS4 and UDP ASSOCIATE are deferred. Do not claim protocol support until a real upstream integration test passes.
 
