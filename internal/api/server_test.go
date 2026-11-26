@@ -481,14 +481,14 @@ func TestProxyImportUpdateRejectsStaleAndAmbiguousMatches(t *testing.T) {
 
 	// An operator edits the existing endpoint after preview. The old plan must not overwrite it.
 	patch := apiRequest(server, token, "PATCH", "/api/v1/proxies/"+firstID,
-		`{"uri":"http://operator:intervening@127.0.0.30:8080"}`)
+		`{"uri":"http://first:intervening@127.0.0.30:8080"}`)
 	if patch.Code != http.StatusOK { t.Fatalf("intervening patch status=%d body=%s", patch.Code, patch.Body.String()) }
 	body, _ := json.Marshal(map[string]string{"preview_token":result.Token})
 	commit := apiRequest(server, token, "POST", "/api/v1/groups/"+group.ID+"/proxies/import", string(body))
 	if commit.Code != http.StatusConflict { t.Fatalf("stale update status=%d want=%d body=%s", commit.Code, http.StatusConflict, commit.Body.String()) }
 	current, err := server.store.GetProxyForProbe(context.Background(), firstID)
 	if err != nil { t.Fatal(err) }
-	if current.Username != "operator" || current.Password != "intervening" {
+	if current.Username != "first" || current.Password != "intervening" {
 		t.Fatalf("stale import overwrote concurrent operator edit: %+v", current)
 	}
 
