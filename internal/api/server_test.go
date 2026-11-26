@@ -405,3 +405,17 @@ func TestEmbeddedDashboardIsPublicShellWithSecurityHeaders(t *testing.T) {
 		if got := rec.Header().Get(header); !strings.Contains(got, want) { t.Fatalf("%s=%q want substring %q", header, got, want) }
 	}
 }
+
+
+func TestGatewayTunnelInventoryRequiresAuthentication(t *testing.T) {
+	server, token := testServer(t)
+	gateway := &socks5.Server{}
+	server.SetGatewayControl(gateway)
+	unauthorized := apiRequest(server, "", "GET", "/api/v1/gateway/tunnels", "")
+	if unauthorized.Code != http.StatusUnauthorized { t.Fatalf("unauthorized status=%d", unauthorized.Code) }
+	rec := apiRequest(server, token, "GET", "/api/v1/gateway/tunnels", "")
+	if rec.Code != http.StatusOK { t.Fatalf("inventory status=%d body=%s", rec.Code, rec.Body.String()) }
+	if !strings.Contains(rec.Body.String(), `"count":0`) || !strings.Contains(rec.Body.String(), `"tunnels":[]`) {
+		t.Fatalf("unexpected empty inventory: %s", rec.Body.String())
+	}
+}
