@@ -58,11 +58,10 @@ func run() error {
 	if err!=nil{return err}
 
 	ctx,stop:=signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM)
-	defer stop()
 
 	store,err:=storage.Open(ctx,databasePath)
-	if err!=nil{return err}
-	defer store.Close()
+	if err!=nil{stop();return err}
+	defer func(){stop();_ = store.Close()}()
 	store.SetSecretBox(secretBox)
 	if err:=store.ValidateSecrets(ctx);err!=nil{return fmt.Errorf("validate stored upstream secrets: %w",err)}
 
@@ -110,12 +109,6 @@ func run() error {
 		Groups:store,Proxies:store,Prober:outbound,Monitor:monitor,
 		Persistence:store,Target:healthTarget,Concurrency:envInt("HEALTH_PROBE_CONCURRENCY",8),
 	}
-	healthDone:=make(chan struct{})
-	go func(){
-		defer close(healthDone)
-		if err:=healthWorker.Run(ctx);err!=nil&&ctx.Err()==nil{slog.Error("health worker stopped","error",err);stop()}
-	}()
-
 	gateway:=&socks5.Server{
 		Authenticator:&auth.Authenticator{Repository:auth.SQLiteCredentialRepository{Store:store}},
 		Dialer:outbound,Limiter:limiter,
@@ -142,6 +135,12 @@ func run() error {
 		ReadHeaderTimeout:5*time.Second,ReadTimeout:15*time.Second,
 		WriteTimeout:30*time.Second,IdleTimeout:60*time.Second,
 	}
+	healthDone:=make(chan struct{})
+	go func(){
+		defer close(healthDone)
+		if err:=healthWorker.Run(ctx);err!=nil&&ctx.Err()==nil{slog.Error("health worker stopped","error",err);stop()}
+	}()
+
 	errs:=make(chan error,2)
 	gatewayDone:=make(chan struct{})
 	httpDone:=make(chan struct{})
