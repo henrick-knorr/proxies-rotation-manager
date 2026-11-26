@@ -2,7 +2,7 @@
 
 ## Current runtime status
 
-The repository now contains an initial runnable service composition: authenticated SOCKS5 listener, bearer-token management API, SQLite persistence, encrypted upstream credentials, group-aware rotation, health probing, and Docker packaging.
+The repository contains the service entry point and deployment artifacts for an initial service composition: authenticated SOCKS5 listener, bearer-token management API, SQLite persistence, encrypted upstream credentials, group-aware rotation, and health probing. The code has not yet been compiled or verified end-to-end, so treat this guide as the intended setup for the current implementation checkpoint rather than a certified release.
 
 The React dashboard, subscription import/export extension, and OmniRoute guided setup screen are not implemented yet. Port 8080 currently serves the management API and local health endpoint only.
 
