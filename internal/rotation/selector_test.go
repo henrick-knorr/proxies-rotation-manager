@@ -119,3 +119,18 @@ func TestSelectorRejectsCrossGroupCandidateFromFaultyStore(t *testing.T) {
 		t.Fatal("cross-group candidate must never be eligible")
 	}
 }
+
+func TestActiveTunnelTrackingDrivesLeastConnectionsAndCaps(t *testing.T) {
+	a:=candidate("a","g");a.MaxConnections=1
+	b:=candidate("b","g")
+	s:=NewSelector(&memoryCandidates{proxies:[]upstream.Proxy{a,b}})
+	if err:=s.SetPolicy("g",Policy{Strategy:LeastConnections});err!=nil{t.Fatal(err)}
+	first,err:=s.Select(context.Background(),"g")
+	if err!=nil||first.ID!="a"{t.Fatalf("initial deterministic choice=%q err=%v",first.ID,err)}
+	s.ConnectionOpened("g","a")
+	second,err:=s.Select(context.Background(),"g")
+	if err!=nil||second.ID!="b"{t.Fatalf("active/capped proxy was not bypassed: %q err=%v",second.ID,err)}
+	s.ConnectionClosed("g","a")
+	third,err:=s.Select(context.Background(),"g")
+	if err!=nil||third.ID!="a"{t.Fatalf("released proxy did not become eligible: %q err=%v",third.ID,err)}
+}
