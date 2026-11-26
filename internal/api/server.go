@@ -57,6 +57,7 @@ func toGroupResponse(g storage.Group) groupResponse {
 type importPreview struct {
 	groupID string
 	records []storage.ProxyRecord
+	updates []storage.ProxyImportUpdate
 	expiresAt time.Time
 }
 
@@ -265,6 +266,8 @@ type proxyImportRow struct {
 	Line int `json:"line"`
 	Valid bool `json:"valid"`
 	Duplicate bool `json:"duplicate"`
+	Action string `json:"action,omitempty"`
+	ProxyID string `json:"proxy_id,omitempty"`
 	Protocol string `json:"protocol,omitempty"`
 	Host string `json:"host,omitempty"`
 	Port uint16 `json:"port,omitempty"`
@@ -273,18 +276,23 @@ type proxyImportRow struct {
 }
 
 func (s *Server) previewProxyImport(w http.ResponseWriter,r *http.Request) {
-	var request struct { Lines []string `json:"lines"` }
+	var request struct {
+		Lines []string `json:"lines"`
+		UpdateExisting bool `json:"update_existing"`
+	}
 	if !decodeJSON(w,r,&request){return}
 	if len(request.Lines)==0||len(request.Lines)>500 {writeError(w,http.StatusBadRequest,"provide between 1 and 500 proxy lines");return}
 	groupID:=r.PathValue("id")
 	if _,err:=s.store.GetGroup(r.Context(),groupID);err!=nil{writeError(w,http.StatusNotFound,"group not found");return}
 	existing,err:=s.store.ListGroupProxiesSummary(r.Context(),groupID)
 	if err!=nil{writeError(w,http.StatusInternalServerError,"could not load existing proxies");return}
-	known:=make(map[string]bool,len(existing))
-	for _,p:=range existing {known[proxyImportKey(p.Protocol,p.Host,p.Port,p.Username)]=true}
+	byEndpoint:=make(map[string]storage.ProxySummary,len(existing))
+	for _,p:=range existing {byEndpoint[proxyImportEndpointKey(p.Protocol,p.Host,p.Port)]=p}
+	seen:=make(map[string]bool,len(request.Lines))
 	rows:=make([]proxyImportRow,0,len(request.Lines))
 	records:=make([]storage.ProxyRecord,0,len(request.Lines))
-	valid,invalid,duplicates:=0,0,0
+	updates:=make([]storage.ProxyImportUpdate,0,len(request.Lines))
+	valid,invalid,duplicates,updated:=0,0,0,0
 	for index,line:=range request.Lines {
 		line=strings.TrimSpace(line)
 		if line==""||strings.HasPrefix(line,"#") {continue}
@@ -292,13 +300,26 @@ func (s *Server) previewProxyImport(w http.ResponseWriter,r *http.Request) {
 		record,parseErr:=storage.ParseProxyRecord(line,groupID)
 		if parseErr!=nil {row.Error="invalid or unsupported proxy URI";invalid++;rows=append(rows,row);continue}
 		row.Protocol,row.Host,row.Port,row.Username=record.Protocol,record.Host,record.Port,record.Username
-		key:=proxyImportKey(record.Protocol,record.Host,record.Port,record.Username)
-		if known[key] {row.Duplicate=true;duplicates++} else {valid++;known[key]=true;records=append(records,record)}
-		row.Valid=true
+		endpointKey:=proxyImportEndpointKey(record.Protocol,record.Host,record.Port)
+		if seen[endpointKey] {
+			row.Duplicate=true;row.Valid=true;row.Action="skip";duplicates++
+		} else if current,exists:=byEndpoint[endpointKey];exists {
+			row.Valid=true
+			if request.UpdateExisting {
+				row.Action="update";row.ProxyID=current.ID
+				updates=append(updates,storage.ProxyImportUpdate{ID:current.ID,ExpectedProtocol:current.Protocol,ExpectedHost:current.Host,ExpectedPort:current.Port,ExpectedUsername:current.Username,Record:record})
+				valid++;updated++
+			} else {
+				row.Duplicate=true;row.Action="skip";duplicates++
+			}
+			seen[endpointKey]=true
+		} else {
+			row.Valid=true;row.Action="create";valid++;seen[endpointKey]=true;records=append(records,record)
+		}
 		rows=append(rows,row)
 	}
-	if valid==0 {
-		writeJSON(w,http.StatusOK,map[string]any{"group_id":groupID,"rows":rows,"valid":valid,"invalid":invalid,"duplicates":duplicates,"accepted_formats":[]string{"socks5://","http://","https://"}})
+	if len(records)+len(updates)==0 {
+		writeJSON(w,http.StatusOK,map[string]any{"group_id":groupID,"rows":rows,"valid":valid,"created":len(records),"updated":updated,"invalid":invalid,"duplicates":duplicates,"accepted_formats":[]string{"socks5://","http://","https://"}})
 		return
 	}
 	rawToken:=make([]byte,32)
@@ -307,19 +328,16 @@ func (s *Server) previewProxyImport(w http.ResponseWriter,r *http.Request) {
 	s.importMu.Lock()
 	now:=time.Now()
 	for key,preview:=range s.importPreviews {
-		if now.After(preview.expiresAt) {
-			clearImportPreview(&preview)
-			delete(s.importPreviews,key)
-		}
+		if now.After(preview.expiresAt) { clearImportPreview(&preview); delete(s.importPreviews,key) }
 	}
 	if len(s.importPreviews)>=128 {
 		s.importMu.Unlock()
 		writeError(w,http.StatusTooManyRequests,"too many outstanding import previews; retry shortly")
 		return
 	}
-	s.importPreviews[token]=importPreview{groupID:groupID,records:records,expiresAt:now.Add(10*time.Minute)}
+	s.importPreviews[token]=importPreview{groupID:groupID,records:records,updates:updates,expiresAt:now.Add(10*time.Minute)}
 	s.importMu.Unlock()
-	writeJSON(w,http.StatusOK,map[string]any{"group_id":groupID,"rows":rows,"valid":valid,"invalid":invalid,"duplicates":duplicates,"preview_token":token,"expires_in_seconds":600,"accepted_formats":[]string{"socks5://","http://","https://"}})
+	writeJSON(w,http.StatusOK,map[string]any{"group_id":groupID,"rows":rows,"valid":valid,"created":len(records),"updated":updated,"invalid":invalid,"duplicates":duplicates,"preview_token":token,"expires_in_seconds":600,"accepted_formats":[]string{"socks5://","http://","https://"}})
 }
 
 func (s *Server) commitProxyImport(w http.ResponseWriter, r *http.Request) {
@@ -343,23 +361,27 @@ func (s *Server) commitProxyImport(w http.ResponseWriter, r *http.Request) {
 		writeError(w,http.StatusForbidden,"import preview belongs to a different group")
 		return
 	}
-	ids,err:=s.store.CreateProxies(r.Context(),preview.records)
+	createdIDs,updatedIDs,err:=s.store.ApplyProxyImport(r.Context(),groupID,preview.records,preview.updates)
 	if err!=nil {
-		writeError(w,http.StatusConflict,"import was not committed; the group may have changed or the batch contains duplicates")
+		writeError(w,http.StatusConflict,"import was not committed; the group or proxy pool may have changed since preview")
 		return
 	}
-	writeJSON(w,http.StatusCreated,map[string]any{"group_id":groupID,"created":len(ids),"proxy_ids":ids})
+	writeJSON(w,http.StatusCreated,map[string]any{"group_id":groupID,"created":len(createdIDs),"updated":len(updatedIDs),"created_proxy_ids":createdIDs,"updated_proxy_ids":updatedIDs})
 }
 
 func clearImportPreview(preview *importPreview) {
-	for i := range preview.records {
-		preview.records[i].Password = ""
-	}
+	for i := range preview.records { preview.records[i].Password = "" }
+	for i := range preview.updates { preview.updates[i].Record.Password = "" }
 	preview.records = nil
+	preview.updates = nil
 }
 
 func proxyImportKey(protocol,host string,port uint16,username string)string {
 	return strings.ToLower(protocol)+"|"+strings.ToLower(host)+"|"+strconv.Itoa(int(port))+"|"+username
+}
+
+func proxyImportEndpointKey(protocol,host string,port uint16)string {
+	return strings.ToLower(protocol)+"|"+strings.ToLower(host)+"|"+strconv.Itoa(int(port))
 }
 
 func (s *Server) updateProxy(w http.ResponseWriter, r *http.Request) {
