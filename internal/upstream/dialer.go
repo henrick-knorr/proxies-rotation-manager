@@ -53,6 +53,19 @@ type AttemptObserver interface {
 	UpstreamAttemptSucceeded(ctx context.Context, groupID, proxyID string)
 }
 
+type stickyIdentityKey struct{}
+
+// WithStickyIdentity attaches a stable, non-secret identity to a connection
+// selection. Use the inbound credential ID/username, never its password.
+func WithStickyIdentity(ctx context.Context, identity string) context.Context {
+	return context.WithValue(ctx, stickyIdentityKey{}, identity)
+}
+
+func StickyIdentity(ctx context.Context) string {
+	identity, _ := ctx.Value(stickyIdentityKey{}).(string)
+	return identity
+}
+
 type excludedProxyIDsKey struct{}
 
 // WithExcludedProxyIDs prevents a failed candidate from being selected again
