@@ -6,14 +6,26 @@ import (
 	"sync"
 	"time"
 
-	"github.com/henrick-knorr/proxies-rotation-manager/internal/storage"
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/upstream"
 )
 
+type GroupConfig struct {
+	ID string
+	Enabled bool
+	LeastUsedWindow time.Duration
+	HealthInterval time.Duration
+	HealthTimeout time.Duration
+	FailureThreshold int
+	RecoveryCooldown time.Duration
+	RecoverySuccesses int
+}
+
+type GroupSource interface {
+	ListHealthGroups(ctx context.Context) ([]GroupConfig,error)
+}
+
 type Worker struct {
-	Groups interface {
-		ListGroups(ctx context.Context) ([]storage.Group,error)
-	}
+	Groups GroupSource
 	Proxies interface {
 		ListGroupProxies(ctx context.Context,groupID string,window time.Duration)([]upstream.Proxy,error)
 	}
@@ -51,7 +63,7 @@ func (w *Worker) Run(ctx context.Context) error {
 }
 
 func (w *Worker) scan(ctx context.Context,concurrency int)error {
-	groups,err:=w.Groups.ListGroups(ctx)
+	groups,err:=w.Groups.ListHealthGroups(ctx)
 	if err!=nil{return err}
 	sem:=make(chan struct{},concurrency)
 	var wg sync.WaitGroup
@@ -69,7 +81,7 @@ func (w *Worker) scan(ctx context.Context,concurrency int)error {
 			if !w.Monitor.BeginProbe(group.ID,proxy.ID,now){continue}
 			sem<-struct{}{}
 			wg.Add(1)
-			go func(g storage.Group,p upstream.Proxy){
+			go func(g GroupConfig,p upstream.Proxy){
 				defer wg.Done()
 				defer func(){<-sem}()
 				probeCtx,cancel:=context.WithTimeout(ctx,g.HealthTimeout)
