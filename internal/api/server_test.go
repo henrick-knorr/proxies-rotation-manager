@@ -269,6 +269,14 @@ func TestProxyPatchUpdatesEndpointAndMetadataWithoutSecretLeak(t *testing.T) {
 	internal, err := server.store.GetProxyForProbe(context.Background(), proxyID)
 	if err != nil { t.Fatal(err) }
 	if internal.Password != "new-secret" { t.Fatalf("updated upstream secret was not encrypted/persisted: %q", internal.Password) }
+
+	// Replacing a URI without userinfo must clear the old authentication secret.
+	rec = apiRequest(server, token, "PATCH", "/api/v1/proxies/"+proxyID, `{"uri":"socks5://127.0.0.12:1082"}`)
+	if rec.Code != http.StatusOK { t.Fatalf("credential clear patch status=%d body=%s", rec.Code, rec.Body.String()) }
+	internal, err = server.store.GetProxyForProbe(context.Background(), proxyID)
+	if err != nil { t.Fatal(err) }
+	if internal.Username != "" || internal.Password != "" { t.Fatalf("old credentials were not cleared: username=%q password=%q", internal.Username, internal.Password) }
+
 	if strings.Contains(rec.Body.String(), "new-secret") || strings.Contains(rec.Body.String(), "new-user") {
 		t.Fatal("proxy patch response leaked credentials")
 	}
