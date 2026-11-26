@@ -27,6 +27,10 @@ import (
 )
 
 func main() {
+	if len(os.Args)>1 && os.Args[1]=="healthcheck" {
+		if err:=healthcheck();err!=nil{os.Exit(1)}
+		return
+	}
 	if err:=run();err!=nil {
 		slog.Error("service stopped", "error",err)
 		os.Exit(1)
@@ -148,6 +152,16 @@ func run() error {
 	defer cancel()
 	_ = httpServer.Shutdown(shutdownCtx)
 	_ = socksListener.Close()
+	return nil
+}
+
+
+func healthcheck() error {
+	client:=&http.Client{Timeout:2*time.Second}
+	response,err:=client.Get("http://127.0.0.1:8080/healthz")
+	if err!=nil{return err}
+	defer response.Body.Close()
+	if response.StatusCode!=http.StatusOK{return fmt.Errorf("health endpoint returned %s",response.Status)}
 	return nil
 }
 
