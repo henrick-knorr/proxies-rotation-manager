@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"strconv"
 	"time"
 
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/security"
@@ -75,6 +76,7 @@ func (s *Server) Handler()http.Handler {
 	mux.Handle("DELETE /api/v1/credentials/{id}",s.protect(http.HandlerFunc(s.deleteCredential)))
 	mux.Handle("GET /api/v1/groups/{id}/proxies",s.protect(http.HandlerFunc(s.listProxies)))
 	mux.Handle("POST /api/v1/groups/{id}/proxies",s.protect(http.HandlerFunc(s.createProxy)))
+	mux.Handle("POST /api/v1/groups/{id}/proxies/import/preview",s.protect(http.HandlerFunc(s.previewProxyImport)))
 	mux.Handle("PATCH /api/v1/proxies/{id}",s.protect(http.HandlerFunc(s.updateProxy)))
 	mux.Handle("DELETE /api/v1/proxies/{id}",s.protect(http.HandlerFunc(s.deleteProxy)))
 	mux.Handle("GET /api/v1/groups/{id}/stats",s.protect(http.HandlerFunc(s.groupStats)))
@@ -216,6 +218,48 @@ func (s *Server) createProxy(w http.ResponseWriter,r *http.Request) {
 	id,err:=s.store.CreateProxy(r.Context(),record)
 	if err!=nil{writeError(w,http.StatusBadRequest,"could not create upstream proxy");return}
 	writeJSON(w,http.StatusCreated,map[string]any{"id":id,"group_id":record.GroupID,"protocol":record.Protocol,"host":record.Host,"port":record.Port,"enabled":record.Enabled,"weight":record.Weight,"max_connections":record.MaxConnections})
+}
+
+type proxyImportRow struct {
+	Line int `json:"line"`
+	Valid bool `json:"valid"`
+	Duplicate bool `json:"duplicate"`
+	Protocol string `json:"protocol,omitempty"`
+	Host string `json:"host,omitempty"`
+	Port uint16 `json:"port,omitempty"`
+	Username string `json:"username,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+func (s *Server) previewProxyImport(w http.ResponseWriter,r *http.Request) {
+	var request struct { Lines []string `json:"lines"` }
+	if !decodeJSON(w,r,&request){return}
+	if len(request.Lines)==0||len(request.Lines)>500 {writeError(w,http.StatusBadRequest,"provide between 1 and 500 proxy lines");return}
+	groupID:=r.PathValue("id")
+	if _,err:=s.store.GetGroup(r.Context(),groupID);err!=nil{writeError(w,http.StatusNotFound,"group not found");return}
+	existing,err:=s.store.ListGroupProxiesSummary(r.Context(),groupID)
+	if err!=nil{writeError(w,http.StatusInternalServerError,"could not load existing proxies");return}
+	known:=make(map[string]bool,len(existing))
+	for _,p:=range existing {known[proxyImportKey(p.Protocol,p.Host,p.Port,p.Username)]=true}
+	rows:=make([]proxyImportRow,0,len(request.Lines))
+	valid,invalid,duplicates:=0,0,0
+	for index,line:=range request.Lines {
+		line=strings.TrimSpace(line)
+		if line==""||strings.HasPrefix(line,"#") {continue}
+		row:=proxyImportRow{Line:index+1}
+		record,parseErr:=storage.ParseProxyRecord(line,groupID)
+		if parseErr!=nil {row.Error="invalid or unsupported proxy URI";invalid++;rows=append(rows,row);continue}
+		row.Protocol,row.Host,row.Port,row.Username=record.Protocol,record.Host,record.Port,record.Username
+		key:=proxyImportKey(record.Protocol,record.Host,record.Port,record.Username)
+		if known[key] {row.Duplicate=true;duplicates++} else {valid++;known[key]=true}
+		row.Valid=true
+		rows=append(rows,row)
+	}
+	writeJSON(w,http.StatusOK,map[string]any{"group_id":groupID,"rows":rows,"valid":valid,"invalid":invalid,"duplicates":duplicates,"accepted_formats":[]string{"socks5://","http://","https://"}})
+}
+
+func proxyImportKey(protocol,host string,port uint16,username string)string {
+	return strings.ToLower(protocol)+"|"+strings.ToLower(host)+"|"+strconv.Itoa(int(port))+"|"+username
 }
 
 func (s *Server) updateProxy(w http.ResponseWriter,r *http.Request) {
