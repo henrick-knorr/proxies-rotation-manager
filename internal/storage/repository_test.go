@@ -99,3 +99,25 @@ func TestGetProxyForProbeLoadsSecretOnlyForInternalDialing(t *testing.T) {
 	}
 	if proxy.Enabled { t.Fatal("disabled proxy should remain disabled in probe metadata") }
 }
+
+
+func TestPruneAuditEventsUsesDefaultAndConfiguredRetention(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, ":memory:")
+	if err != nil { t.Fatal(err) }
+	defer store.Close()
+	now := time.Now().UTC()
+	old := now.Add(-100 * 24 * time.Hour).Format(time.RFC3339Nano)
+	recent := now.Add(-10 * 24 * time.Hour).Format(time.RFC3339Nano)
+	if _, err := store.DB().ExecContext(ctx, "INSERT INTO audit_events(action,target_type,target_id,occurred_at) VALUES('POST','group','old',?),('PATCH','proxy','recent',?)", old, recent); err != nil { t.Fatal(err) }
+	// A short retention request is rejected in favor of the 90-day default.
+	deleted, err := store.PruneAuditEvents(ctx, 24*time.Hour)
+	if err != nil { t.Fatal(err) }
+	if deleted != 0 { t.Fatalf("default retention deleted %d events; want 0", deleted) }
+	deleted, err = store.PruneAuditEvents(ctx, 30*24*time.Hour)
+	if err != nil { t.Fatal(err) }
+	if deleted != 1 { t.Fatalf("configured retention deleted %d events; want 1", deleted) }
+	var remaining int
+	if err := store.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM audit_events").Scan(&remaining); err != nil { t.Fatal(err) }
+	if remaining != 1 { t.Fatalf("remaining audit events=%d want=1", remaining) }
+}
