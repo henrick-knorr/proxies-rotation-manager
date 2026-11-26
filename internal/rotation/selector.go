@@ -98,7 +98,7 @@ func (s *Selector) Select(ctx context.Context, groupID string) (upstream.Proxy, 
 		// leak another group's upstream into this selection.
 		if _, skip := excluded[p.ID]; skip { continue }
 		if p.GroupID != groupID || p.ID == "" || !p.Enabled || !p.Healthy || p.Quarantined { continue }
-		if policy.Strategy == Weighted && p.Weight == 0 { continue }
+		if p.Weight <= 0 { continue }
 		if p.MaxConnections > 0 && p.ActiveConnections >= p.MaxConnections { continue }
 		eligible = append(eligible, p)
 	}
