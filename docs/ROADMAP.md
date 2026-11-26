@@ -18,7 +18,7 @@ Exit criteria: specification and scope are agreed before runtime implementation 
 
 ## Phase 1 — Real gateway foundation
 
-Current progress: the authenticated SOCKS5 listener, SOCKS5/HTTP CONNECT/HTTPS adapters, group-aware rotation, bounded pre-relay failover, sticky identity, active tunnel tracking, global/per-group/per-upstream limits, SQLite schema and repositories, Argon2id credentials, AES-GCM upstream-secret storage, persisted health state, bounded live health probes, bearer-token management API, service entry point, Dockerfile, and Compose deployment have been committed. A protected per-group statistics endpoint, URI-based bulk proxy import preview, all-or-nothing URI import commit, partial proxy endpoint/metadata editing, and operator-triggered real upstream connectivity test endpoint are now implemented with regression tests. Preview-token binding is now implemented with one-time, 10-minute tokens; CSV parsing, row selection, richer import reconciliation, the React dashboard, subscription extensions, and OmniRoute guided setup remain outstanding. Protocol, storage, API, health, and selection tests are committed but have not yet been executed. A DevOps debugging/test handoff checklist is available in docs/DEVOPS_HANDOFF.md. The runtime has not been compiled or verified end-to-end in this environment.
+Current progress: the authenticated SOCKS5 listener, SOCKS5/HTTP CONNECT/HTTPS adapters, group-aware rotation, bounded pre-relay failover, sticky identity, active tunnel tracking, global/per-group/per-upstream limits, SQLite schema and repositories, Argon2id credentials, AES-GCM upstream-secret storage, persisted health state, bounded live health probes, bearer-token management API, service entry point, Dockerfile, and Compose deployment have been committed. A protected per-group statistics endpoint, URI-based bulk proxy import preview, all-or-nothing URI import commit, partial proxy endpoint/metadata editing, and operator-triggered real upstream connectivity test endpoint are now implemented with regression tests. Preview-token binding is now implemented with one-time, 10-minute tokens; CSV parsing, row selection, richer import reconciliation, the first embedded operator dashboard slice is now implemented (group overview, proxy add/import/test/enable, health/usage, audit, and gateway controls); credential and policy management UI, richer inventory/metrics, subscription extensions, and OmniRoute guided setup remain outstanding. Protocol, storage, API, health, and selection tests are committed but have not yet been executed. A DevOps debugging/test handoff checklist is available in docs/DEVOPS_HANDOFF.md. The runtime has not been compiled or verified end-to-end in this environment.
 
 - Implement Go service skeleton and configuration/bootstrap handling.
 - Implement SOCKS5 listener with mandatory inbound username/password authentication.
@@ -58,10 +58,13 @@ Exit criteria: strategy behavior is deterministic in tests; real connections rot
 
 ## Phase 4 — Dashboard and operations
 
-- Implement dashboard login/bootstrap and protected API.
-- Group and credential management, including one-time secret display and revocation.
-- Proxy management and import preview/commit UI.
-- Per-group rotation and health settings with validation and effective-value display.
+- [x] Dashboard token-entry bootstrap; token is held in sessionStorage for the current browser tab and management API calls remain bearer-token protected.
+- [x] Embed a responsive operator dashboard in the Go HTTP service; no separate web service or frontend build pipeline is required.
+- [x] Group listing/creation and enable/disable controls.
+- [ ] Credential management UI, including one-time secret display, rotation, and revocation.
+- [x] Proxy listing, enable/disable, one-time connectivity test, add proxy, and bulk import preview/commit UI.
+- [ ] Proxy edit/delete UI, CSV parsing, row selection, and update-existing reconciliation.
+- [ ] Per-group rotation and health settings with validation and effective-value display.
 - [x] Per-group proxy health and credential count summary API.
 - [x] Persisted per-proxy health detail API with redacted diagnostics.
 - [x] Per-group policy read API.
@@ -73,7 +76,8 @@ Exit criteria: strategy behavior is deterministic in tests; real connections rot
 - [x] Per-proxy usage API with bounded-window attempt/success/failure totals and latest 100 events.
 - [x] Secret-safe management mutation audit API (method/resource/status only).
 - [x] Secret-safe management mutation audit API with bounded query and configurable retention.
-- [ ] Diagnostic bundle, pause/resume, and graceful drain controls.
+- [ ] Diagnostic bundle and active tunnel inventory/latency metrics.
+- [x] Global gateway pause/resume/status and bounded drain API, with embedded dashboard controls.
 
 Exit criteria: all core management operations are available in the UI and reflect persisted/live service state.
 
@@ -111,3 +115,4 @@ Exit criteria: imported subscription nodes behave exactly like manually managed 
 
 
 - [x] Global gateway pause/resume, active client-socket status, and bounded graceful drain controls.
+\n\n### Embedded dashboard checkpoint\n\nThe first operator-facing UI is served from the same HTTP listener as the API (`/`). Static assets are embedded into the Go binary; there is no separate frontend container, package manager, CDN, or build-time JavaScript dependency. The UI asks for the management bearer token and stores it in `sessionStorage` for the current tab. API endpoints remain bearer-token protected. This is an initial operational slice, not Phase 4 completion: credential and policy screens, proxy edit/delete, diagnostic bundle, and richer active-tunnel/latency reporting remain open.\n
