@@ -164,6 +164,20 @@ func (m *Monitor) BeginProbe(groupID, proxyID string, now time.Time) bool {
 	return true
 }
 
+// Restore loads a persisted health record during startup. In-flight probes
+// are intentionally never restored.
+func (m *Monitor) Restore(snapshot Snapshot) error {
+	if snapshot.GroupID==""||snapshot.ProxyID=="" { return errors.New("health snapshot requires group and proxy IDs") }
+	switch snapshot.State {
+	case Unknown,Healthy,Degraded,Unhealthy,Quarantined:
+	default:return errors.New("invalid persisted health state")
+	}
+	m.mu.Lock()
+	m.records[recordKey(snapshot.GroupID,snapshot.ProxyID)]=snapshot
+	m.mu.Unlock()
+	return nil
+}
+
 func (m *Monitor) Snapshot(groupID, proxyID string) Snapshot {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
