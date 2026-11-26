@@ -26,11 +26,12 @@ func TestMigrationIsIdempotent(t *testing.T) {
 	if err := store.Migrate(context.Background()); err != nil { t.Fatal(err) }
 	var count int
 	if err := store.DB().QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil { t.Fatal(err) }
-	if count != 2 { t.Fatalf("migration count=%d want=2",count) }
-	var durationColumn, attemptColumn int
+	if count != 3 { t.Fatalf("migration count=%d want=3",count) }
+	var durationColumn, attemptColumn, chainColumn int
 	if err := store.DB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('proxy_selection_events') WHERE name='duration_ms'").Scan(&durationColumn); err != nil { t.Fatal(err) }
 	if err := store.DB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('proxy_selection_events') WHERE name='attempt_number'").Scan(&attemptColumn); err != nil { t.Fatal(err) }
-	if durationColumn != 1 || attemptColumn != 1 { t.Fatalf("v2 columns missing: duration=%d attempt=%d", durationColumn, attemptColumn) }
+	if err := store.DB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('proxy_selection_events') WHERE name='attempt_chain_id'").Scan(&chainColumn); err != nil { t.Fatal(err) }
+	if durationColumn != 1 || attemptColumn != 1 || chainColumn != 1 { t.Fatalf("latency columns missing: duration=%d attempt=%d chain=%d", durationColumn, attemptColumn, chainColumn) }
 }
 
 
@@ -41,6 +42,7 @@ func TestMigrationUpgradesVersionOneDatabase(t *testing.T) {
 	defer store.Close()
 	if _, err := store.DB().Exec("ALTER TABLE proxy_selection_events DROP COLUMN duration_ms"); err != nil { t.Fatal(err) }
 	if _, err := store.DB().Exec("ALTER TABLE proxy_selection_events DROP COLUMN attempt_number"); err != nil { t.Fatal(err) }
+	if _, err := store.DB().Exec("ALTER TABLE proxy_selection_events DROP COLUMN attempt_chain_id"); err != nil { t.Fatal(err) }
 	if _, err := store.DB().Exec("DELETE FROM schema_migrations WHERE version=2"); err != nil { t.Fatal(err) }
 	if _, err := store.DB().Exec("UPDATE schema_migrations SET version=1"); err != nil { t.Fatal(err) }
 	if err := store.Migrate(ctx); err != nil { t.Fatalf("upgrade v1 to v2: %v", err) }
