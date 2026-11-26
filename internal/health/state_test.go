@@ -56,3 +56,19 @@ func TestBeginProbePreventsOverlapAndRateLimitsRecovery(t *testing.T) {
 	if m.BeginProbe("g","p",now.Add(62*time.Second)) { t.Fatal("recovery probes should respect the configured interval") }
 	if !m.BeginProbe("g","p",now.Add(122*time.Second)) { t.Fatal("second recovery probe should start after interval") }
 }
+
+
+func TestCancelProbeReleasesReservationAndRestoresSchedule(t *testing.T) {
+	m := NewMonitor()
+	_ = m.ConfigureGroup("g", Config{CheckInterval:time.Minute})
+	now := time.Now()
+	if !m.BeginProbe("g", "unknown", now) { t.Fatal("unknown proxy probe should begin") }
+	m.CancelProbe("g", "unknown")
+	if !m.BeginProbe("g", "unknown", now) { t.Fatal("cancelled unknown probe should be retryable") }
+
+	m.ReportSuccess("g", "healthy", now)
+	later := now.Add(2*time.Minute)
+	if !m.BeginProbe("g", "healthy", later) { t.Fatal("healthy proxy should be due for a probe") }
+	m.CancelProbe("g", "healthy")
+	if !m.BeginProbe("g", "healthy", later) { t.Fatal("cancellation should restore the prior check time") }
+}
