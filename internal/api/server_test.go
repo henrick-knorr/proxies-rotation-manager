@@ -462,3 +462,43 @@ func TestProxyImportUpdateExistingIsOptInAndPreservesSettings(t *testing.T) {
 		t.Fatalf("operational settings were not preserved: %+v", summaries)
 	}
 }
+
+
+func TestProxyImportUpdateRejectsStaleAndAmbiguousMatches(t *testing.T) {
+	server, token := testServer(t)
+	group, err := server.store.CreateGroup(context.Background(), "import-update-guards", "")
+	if err != nil { t.Fatal(err) }
+	first, err := storage.ParseProxyRecord("http://first:old@127.0.0.30:8080", group.ID)
+	if err != nil { t.Fatal(err) }
+	firstID, err := server.store.CreateProxy(context.Background(), first)
+	if err != nil { t.Fatal(err) }
+
+	preview := apiRequest(server, token, "POST", "/api/v1/groups/"+group.ID+"/proxies/import/preview",
+		`{"update_existing":true,"lines":["http://replacement:new-secret@127.0.0.30:8080"]}`)
+	var result struct { Token string `json:"preview_token"` }
+	if err := json.Unmarshal(preview.Body.Bytes(), &result); err != nil { t.Fatal(err) }
+	if result.Token == "" { t.Fatalf("missing preview token: %s", preview.Body.String()) }
+
+	// An operator edits the existing endpoint after preview. The old plan must not overwrite it.
+	patch := apiRequest(server, token, "PATCH", "/api/v1/proxies/"+firstID,
+		`{"uri":"http://operator:intervening@127.0.0.30:8080"}`)
+	if patch.Code != http.StatusOK { t.Fatalf("intervening patch status=%d body=%s", patch.Code, patch.Body.String()) }
+	body, _ := json.Marshal(map[string]string{"preview_token":result.Token})
+	commit := apiRequest(server, token, "POST", "/api/v1/groups/"+group.ID+"/proxies/import", string(body))
+	if commit.Code != http.StatusConflict { t.Fatalf("stale update status=%d want=%d body=%s", commit.Code, http.StatusConflict, commit.Body.String()) }
+	current, err := server.store.GetProxyForProbe(context.Background(), firstID)
+	if err != nil { t.Fatal(err) }
+	if current.Username != "operator" || current.Password != "intervening" {
+		t.Fatalf("stale import overwrote concurrent operator edit: %+v", current)
+	}
+
+	// Multiple existing rows with the same endpoint but different credentials are ambiguous.
+	second, err := storage.ParseProxyRecord("http://second:old@127.0.0.30:8080", group.ID)
+	if err != nil { t.Fatal(err) }
+	if _, err := server.store.CreateProxy(context.Background(), second); err != nil { t.Fatal(err) }
+	ambiguous := apiRequest(server, token, "POST", "/api/v1/groups/"+group.ID+"/proxies/import/preview",
+		`{"update_existing":true,"lines":["http://replacement:new-secret@127.0.0.30:8080"]}`)
+	if ambiguous.Code != http.StatusOK || !strings.Contains(ambiguous.Body.String(), "ambiguous existing endpoint") || strings.Contains(ambiguous.Body.String(), "preview_token") {
+		t.Fatalf("ambiguous match should be rejected without a commit token: %d %s", ambiguous.Code, ambiguous.Body.String())
+	}
+}
