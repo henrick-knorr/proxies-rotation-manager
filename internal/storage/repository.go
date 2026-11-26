@@ -144,11 +144,17 @@ func (s *Store) GetGroup(ctx context.Context,id string)(Group,error) {
 }
 
 func (s *Store) SetGroupEnabled(ctx context.Context,id string,enabled bool) error {
-	result,err:=s.db.ExecContext(ctx,"UPDATE groups SET enabled=?,updated_at=? WHERE id=?",boolInt(enabled),time.Now().UTC().Format(time.RFC3339Nano),id)
+	tx,err:=s.db.BeginTx(ctx,nil)
+	if err!=nil{return err}
+	defer tx.Rollback()
+	result,err:=tx.ExecContext(ctx,"UPDATE groups SET enabled=?,updated_at=? WHERE id=?",boolInt(enabled),time.Now().UTC().Format(time.RFC3339Nano),id)
 	if err!=nil{return err}
 	n,_:=result.RowsAffected()
 	if n==0{return sql.ErrNoRows}
-	return nil
+	if enabled {
+		if _,err:=tx.ExecContext(ctx,"UPDATE proxy_health SET state='unknown',consecutive_failures=0,consecutive_successes=0,cooldown_until=NULL WHERE proxy_id IN (SELECT id FROM upstream_proxies WHERE group_id=?)",id);err!=nil{return err}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) CreateCredential(ctx context.Context,groupID,username,passwordHash,label string)(Credential,error) {
@@ -327,10 +333,16 @@ func (s *Store) ListGroupProxiesSummary(ctx context.Context,groupID string)([]Pr
 }
 
 func (s *Store) SetProxyEnabled(ctx context.Context,id string,enabled bool)error {
-	result,err:=s.db.ExecContext(ctx,"UPDATE upstream_proxies SET enabled=?,updated_at=? WHERE id=?",boolInt(enabled),time.Now().UTC().Format(time.RFC3339Nano),id)
+	tx,err:=s.db.BeginTx(ctx,nil)
+	if err!=nil{return err}
+	defer tx.Rollback()
+	result,err:=tx.ExecContext(ctx,"UPDATE upstream_proxies SET enabled=?,updated_at=? WHERE id=?",boolInt(enabled),time.Now().UTC().Format(time.RFC3339Nano),id)
 	if err!=nil{return err}
 	n,_:=result.RowsAffected();if n==0{return sql.ErrNoRows}
-	return nil
+	if enabled {
+		if _,err:=tx.ExecContext(ctx,"UPDATE proxy_health SET state='unknown',consecutive_failures=0,consecutive_successes=0,cooldown_until=NULL WHERE proxy_id=?",id);err!=nil{return err}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) DeleteProxy(ctx context.Context,id string)error {
