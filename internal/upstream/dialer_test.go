@@ -153,3 +153,17 @@ func TestSelectorCannotBeUsedForAnotherGroup(t *testing.T) {
 		t.Fatal("expected group-scoped selector rejection")
 	}
 }
+
+func TestProbeEndpointSeparatesTCPReachability(t *testing.T) {
+	ln, err := net.Listen("tcp","127.0.0.1:0")
+	if err != nil { t.Fatal(err) }
+	defer ln.Close()
+	go func(){ c,err:=ln.Accept(); if err==nil { _=c.Close() } }()
+	host,portText,_:=net.SplitHostPort(ln.Addr().String())
+	port,_:=strconv.Atoi(portText)
+	d:=&Dialer{ConnectTimeout:time.Second}
+	result:=d.ProbeEndpoint(context.Background(),Proxy{ID:"p",Protocol:"socks5",Host:host,Port:uint16(port)})
+	if !result.Reachable || result.Negotiated || result.Egress {
+		t.Fatalf("endpoint probe should only report TCP reachability: %#v",result)
+	}
+}
