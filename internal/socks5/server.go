@@ -277,7 +277,9 @@ func (s *Server) handle(parent context.Context, client net.Conn,releaseHandshake
 		return err
 	}
 	defer upstream.Close()
-	s.trackTunnel(client, groupID, net.JoinHostPort(host, strconv.Itoa(int(port))), upstream.RemoteAddr().String())
+	upstreamAddress := ""
+	if address := upstream.RemoteAddr(); address != nil { upstreamAddress = address.String() }
+	s.trackTunnel(client, groupID, net.JoinHostPort(host, strconv.Itoa(int(port))), upstreamAddress)
 	defer s.untrackTunnel(client)
 	// The gateway does not expose the upstream proxy's local socket address
 	// as the target's bound address; return the protocol's unspecified address.
