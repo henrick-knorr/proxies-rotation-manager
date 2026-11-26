@@ -18,7 +18,7 @@ Exit criteria: specification and scope are agreed before runtime implementation 
 
 ## Phase 1 — Real gateway foundation
 
-Current progress: the authenticated SOCKS5 listener, SOCKS5/HTTP CONNECT/HTTPS adapters, group-aware rotation, bounded pre-relay failover, sticky identity, active tunnel tracking, global/per-group/per-upstream limits, SQLite schema and repositories, Argon2id credentials, AES-GCM upstream-secret storage, persisted health state, bounded live health probes, bearer-token management API, service entry point, Dockerfile, and Compose deployment have been committed. A protected per-group statistics endpoint and URI-based bulk proxy import preview are now implemented with regression tests. Bulk import commit/reconciliation, the React dashboard, subscription extensions, and OmniRoute guided setup remain outstanding. Protocol, storage, API, health, and selection tests are committed but have not yet been executed. The runtime has not been compiled or verified end-to-end in this environment.
+Current progress: the authenticated SOCKS5 listener, SOCKS5/HTTP CONNECT/HTTPS adapters, group-aware rotation, bounded pre-relay failover, sticky identity, active tunnel tracking, global/per-group/per-upstream limits, SQLite schema and repositories, Argon2id credentials, AES-GCM upstream-secret storage, persisted health state, bounded live health probes, bearer-token management API, service entry point, Dockerfile, and Compose deployment have been committed. A protected per-group statistics endpoint and URI-based bulk proxy import preview are now implemented with regression tests. Preview-token binding and richer import reconciliation, the React dashboard, subscription extensions, and OmniRoute guided setup remain outstanding. Protocol, storage, API, health, and selection tests are committed but have not yet been executed. The runtime has not been compiled or verified end-to-end in this environment.
 
 - Implement Go service skeleton and configuration/bootstrap handling.
 - Implement SOCKS5 listener with mandatory inbound username/password authentication.
@@ -36,7 +36,8 @@ Exit criteria: a client reaches a real target through a configured upstream usin
 - Group CRUD and multiple inbound credentials per group.
 - Upstream proxy CRUD, enable/disable, tags, and group assignment.
 - [x] URI-based bulk import preview API with row-level validation, duplicate detection, and secret-safe output.
-- [ ] Bulk import commit with atomic persistence, row selection, and supported text/CSV parsers.
+- [x] Atomic bulk import commit for URI lines with duplicate rejection and all-or-nothing persistence.
+- [ ] Preview-token binding, row selection, CSV parsing, and update-existing reconciliation.
 - Encrypt upstream secrets and hash inbound secrets.
 - Persist groups, credentials, upstreams, and group policies.
 - Add backup/restore documentation and persistence tests.
