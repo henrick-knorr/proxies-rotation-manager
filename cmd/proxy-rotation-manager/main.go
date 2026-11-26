@@ -112,6 +112,7 @@ func run() error {
 	gateway:=&socks5.Server{
 		Authenticator:&auth.Authenticator{Repository:auth.SQLiteCredentialRepository{Store:store}},
 		Dialer:outbound,Limiter:limiter,
+		AuthGuard:limits.NewAuthRateLimiter(envInt("AUTH_FAILURES_PER_MINUTE",10),time.Minute,envDuration("AUTH_BLOCK_DURATION",5*time.Minute)),
 		HandshakeTimeout:10*time.Second,RelayTimeout:envDuration("RELAY_IDLE_TIMEOUT",5*time.Minute),
 	}
 	socksAddress:=env("SOCKS5_LISTEN_ADDR",":1080")
