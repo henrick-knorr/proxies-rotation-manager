@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/security"
@@ -48,16 +49,24 @@ func toGroupResponse(g storage.Group) groupResponse {
 	}
 }
 
+type importPreview struct {
+	groupID string
+	records []storage.ProxyRecord
+	expiresAt time.Time
+}
+
 type Server struct {
 	store *storage.Store
 	adminToken string
 	policyUpdated func(context.Context,string) error
+	importMu sync.Mutex
+	importPreviews map[string]importPreview
 }
 
 func NewServer(store *storage.Store,adminToken string)(*Server,error) {
 	if store==nil{return nil,errors.New("API storage is required")}
 	if len(adminToken)<32{return nil,errors.New("admin API token must contain at least 32 characters")}
-	return &Server{store:store,adminToken:adminToken},nil
+	return &Server{store:store,adminToken:adminToken,importPreviews:make(map[string]importPreview)},nil
 }
 
 func (s *Server) SetPolicyUpdatedHook(hook func(context.Context,string)error) { s.policyUpdated=hook }
@@ -243,6 +252,7 @@ func (s *Server) previewProxyImport(w http.ResponseWriter,r *http.Request) {
 	known:=make(map[string]bool,len(existing))
 	for _,p:=range existing {known[proxyImportKey(p.Protocol,p.Host,p.Port,p.Username)]=true}
 	rows:=make([]proxyImportRow,0,len(request.Lines))
+	records:=make([]storage.ProxyRecord,0,len(request.Lines))
 	valid,invalid,duplicates:=0,0,0
 	for index,line:=range request.Lines {
 		line=strings.TrimSpace(line)
@@ -252,43 +262,53 @@ func (s *Server) previewProxyImport(w http.ResponseWriter,r *http.Request) {
 		if parseErr!=nil {row.Error="invalid or unsupported proxy URI";invalid++;rows=append(rows,row);continue}
 		row.Protocol,row.Host,row.Port,row.Username=record.Protocol,record.Host,record.Port,record.Username
 		key:=proxyImportKey(record.Protocol,record.Host,record.Port,record.Username)
-		if known[key] {row.Duplicate=true;duplicates++} else {valid++;known[key]=true}
+		if known[key] {row.Duplicate=true;duplicates++} else {valid++;known[key]=true;records=append(records,record)}
 		row.Valid=true
 		rows=append(rows,row)
 	}
-	writeJSON(w,http.StatusOK,map[string]any{"group_id":groupID,"rows":rows,"valid":valid,"invalid":invalid,"duplicates":duplicates,"accepted_formats":[]string{"socks5://","http://","https://"}})
+	if valid==0 {
+		writeJSON(w,http.StatusOK,map[string]any{"group_id":groupID,"rows":rows,"valid":valid,"invalid":invalid,"duplicates":duplicates,"accepted_formats":[]string{"socks5://","http://","https://"}})
+		return
+	}
+	rawToken:=make([]byte,32)
+	if _,err:=rand.Read(rawToken);err!=nil{writeError(w,http.StatusInternalServerError,"could not create import preview");return}
+	token:=base64.RawURLEncoding.EncodeToString(rawToken)
+	s.importMu.Lock()
+	now:=time.Now()
+	for key,preview:=range s.importPreviews {if now.After(preview.expiresAt){delete(s.importPreviews,key)}}
+	if len(s.importPreviews)>=128 {
+		s.importMu.Unlock()
+		writeError(w,http.StatusTooManyRequests,"too many outstanding import previews; retry shortly")
+		return
+	}
+	s.importPreviews[token]=importPreview{groupID:groupID,records:records,expiresAt:now.Add(10*time.Minute)}
+	s.importMu.Unlock()
+	writeJSON(w,http.StatusOK,map[string]any{"group_id":groupID,"rows":rows,"valid":valid,"invalid":invalid,"duplicates":duplicates,"preview_token":token,"expires_in_seconds":600,"accepted_formats":[]string{"socks5://","http://","https://"}})
 }
 
-
 func (s *Server) commitProxyImport(w http.ResponseWriter, r *http.Request) {
-	var request struct { Lines []string `json:"lines"` }
+	var request struct { PreviewToken string `json:"preview_token"` }
 	if !decodeJSON(w, r, &request) { return }
-	if len(request.Lines) == 0 || len(request.Lines) > 500 {
-		writeError(w, http.StatusBadRequest, "provide between 1 and 500 proxy lines")
+	if request.PreviewToken=="" {writeError(w,http.StatusBadRequest,"preview_token is required");return}
+	groupID:=r.PathValue("id")
+	s.importMu.Lock()
+	preview,ok:=s.importPreviews[request.PreviewToken]
+	if ok {delete(s.importPreviews,request.PreviewToken)}
+	s.importMu.Unlock()
+	if !ok || time.Now().After(preview.expiresAt) {
+		writeError(w,http.StatusGone,"import preview is missing, expired, or already used; preview the batch again")
 		return
 	}
-	groupID := r.PathValue("id")
-	records := make([]storage.ProxyRecord, 0, len(request.Lines))
-	for index, line := range request.Lines {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") { continue }
-		record, err := storage.ParseProxyRecord(line, groupID)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error":"import rejected; correct invalid rows and retry", "line":index+1})
-			return
-		}
-		records = append(records, record)
-	}
-	if len(records) == 0 {
-		writeError(w, http.StatusBadRequest, "no proxy records to import")
+	if preview.groupID!=groupID {
+		writeError(w,http.StatusForbidden,"import preview belongs to a different group")
 		return
 	}
-	ids, err := s.store.CreateProxies(r.Context(), records)
-	if err != nil {
-		writeError(w, http.StatusConflict, "import was not committed; check for duplicates or invalid proxy settings")
+	ids,err:=s.store.CreateProxies(r.Context(),preview.records)
+	if err!=nil {
+		writeError(w,http.StatusConflict,"import was not committed; the group may have changed or the batch contains duplicates")
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"group_id":groupID, "created":len(ids), "proxy_ids":ids})
+	writeJSON(w,http.StatusCreated,map[string]any{"group_id":groupID,"created":len(ids),"proxy_ids":ids})
 }
 
 func proxyImportKey(protocol,host string,port uint16,username string)string {
