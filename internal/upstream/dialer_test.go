@@ -16,7 +16,9 @@ import (
 type fixedSelector struct { proxy Proxy }
 func (s fixedSelector) Select(_ context.Context, groupID string) (Proxy, error) {
 	if groupID != "group-1" { return Proxy{}, ErrNoCandidate }
-	return s.proxy, nil
+	p := s.proxy
+	if p.GroupID == "" { p.GroupID = groupID }
+	return p, nil
 }
 
 type candidateSequence struct { proxies []Proxy }
