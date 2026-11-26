@@ -50,7 +50,7 @@ func VerifyPassword(encoded, password string) bool {
 	memory, okM := values["m"]
 	iterations, okT := values["t"]
 	threads, okP := values["p"]
-	if !okM || !okT || !okP || memory < 8*1024 || memory > 1024*1024 || iterations < 1 || iterations > 10 || threads < 1 || threads > 16 {
+	if !okM || !okT || !okP || memory < 8*1024 || memory > 256*1024 || iterations < 1 || iterations > 6 || threads < 1 || threads > 8 {
 		return false
 	}
 	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
