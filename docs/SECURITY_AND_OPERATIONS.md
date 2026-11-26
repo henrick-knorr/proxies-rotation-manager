@@ -19,7 +19,8 @@ This service exposes a network proxy and is an internet-facing security boundary
 - Do not place secrets in URLs, command-line arguments, Docker labels, or checked-in examples.
 
 ## Dashboard/API protection
-- First-run admin bootstrap; never ship a known default password.
+- Current management API uses a high-entropy bearer token supplied through `ADMIN_API_TOKEN`; it is not stored in SQLite and must be rotated through deployment configuration.
+- First-run admin-user bootstrap, browser sessions, and dashboard login are future dashboard work; never ship a known default password.
 - Require a strong admin password or one-time bootstrap token and force replacement of bootstrap credentials.
 - Use secure, HttpOnly, SameSite browser session cookies and CSRF protection for state-changing requests.
 - Rate-limit login and credential guessing; expire sessions and invalidate them on logout.
