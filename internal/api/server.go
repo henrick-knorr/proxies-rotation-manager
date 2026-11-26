@@ -74,6 +74,12 @@ func NewServer(store *storage.Store,adminToken string)(*Server,error) {
 
 func (s *Server) SetPolicyUpdatedHook(hook func(context.Context,string)error) { s.policyUpdated=hook }
 
+// SetProxyTester wires the real upstream dialer and an operator-approved CONNECT target.
+func (s *Server) SetProxyTester(tester interface { ProbeEgress(context.Context, upstream.Proxy, string) upstream.ProbeResult }, target string) {
+	s.proxyTester = tester
+	s.probeTarget = strings.TrimSpace(target)
+}
+
 func (s *Server) Handler()http.Handler {
 	mux:=http.NewServeMux()
 	mux.HandleFunc("GET /healthz",s.healthz)
