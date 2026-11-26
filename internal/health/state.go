@@ -132,7 +132,7 @@ func (m *Monitor) ShouldProbe(groupID, proxyID string, now time.Time) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	key:=recordKey(groupID,proxyID)
-	if m.inFlight[key] { return false }
+	if _, inFlight := m.inFlight[key]; inFlight { return false }
 	r, ok := m.records[key]
 	if !ok || r.State == Unknown { return true }
 	if r.State == Quarantined || r.State == Unhealthy { return !now.Before(r.CooldownUntil) }
@@ -160,7 +160,7 @@ func (m *Monitor) BeginProbe(groupID, proxyID string, now time.Time) bool {
 	} else if now.Sub(r.LastCheck) < m.configLocked(groupID).CheckInterval {
 		return false
 	}
-	m.inFlight[key] = true
+	m.inFlight[key] = r.LastCheck
 	r.LastCheck = now
 	m.records[key] = r
 	return true
