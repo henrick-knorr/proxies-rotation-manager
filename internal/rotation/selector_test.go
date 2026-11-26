@@ -134,3 +134,12 @@ func TestActiveTunnelTrackingDrivesLeastConnectionsAndCaps(t *testing.T) {
 	third,err:=s.Select(context.Background(),"g")
 	if err!=nil||third.ID!="a"{t.Fatalf("released proxy did not become eligible: %q err=%v",third.ID,err)}
 }
+
+func TestZeroWeightIsIneligibleOutsideWeightedMode(t *testing.T) {
+	zero:=candidate("zero","g");zero.Weight=0
+	positive:=candidate("positive","g")
+	s:=NewSelector(&memoryCandidates{proxies:[]upstream.Proxy{zero,positive}})
+	got,err:=s.Select(context.Background(),"g")
+	if err!=nil{t.Fatal(err)}
+	if got.ID!="positive"{t.Fatalf("zero-weight proxy selected by round robin: %q",got.ID)}
+}
