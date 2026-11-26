@@ -108,3 +108,6 @@ Exit criteria: imported subscription nodes behave exactly like manually managed 
 - Billing or public multi-tenant SaaS.
 - SOCKS4 and UDP ASSOCIATE until core TCP behavior is stable.
 - Advanced adaptive strategies until baseline metrics are trustworthy.
+
+
+- [x] Global gateway pause/resume, active client-socket status, and bounded graceful drain controls.
