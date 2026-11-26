@@ -110,7 +110,9 @@ func run() error {
 		Groups:store,Proxies:store,Prober:outbound,Monitor:monitor,
 		Persistence:store,Target:healthTarget,Concurrency:envInt("HEALTH_PROBE_CONCURRENCY",8),
 	}
+	healthDone:=make(chan struct{})
 	go func(){
+		defer close(healthDone)
 		if err:=healthWorker.Run(ctx);err!=nil&&ctx.Err()==nil{slog.Error("health worker stopped","error",err);stop()}
 	}()
 
@@ -141,8 +143,11 @@ func run() error {
 		WriteTimeout:30*time.Second,IdleTimeout:60*time.Second,
 	}
 	errs:=make(chan error,2)
-	go func(){errs<-gateway.Serve(ctx,socksListener)}()
+	gatewayDone:=make(chan struct{})
+	httpDone:=make(chan struct{})
+	go func(){defer close(gatewayDone);errs<-gateway.Serve(ctx,socksListener)}()
 	go func(){
+		defer close(httpDone)
 		err:=httpServer.ListenAndServe()
 		if errors.Is(err,http.ErrServerClosed){err=nil}
 		errs<-err
@@ -159,6 +164,13 @@ func run() error {
 	defer cancel()
 	_ = httpServer.Shutdown(shutdownCtx)
 	_ = socksListener.Close()
+	for _,done:=range []<-chan struct{}{gatewayDone,httpDone,healthDone} {
+		select {
+		case <-done:
+		case <-shutdownCtx.Done():
+			return errors.New("shutdown timed out waiting for background services")
+		}
+	}
 	return nil
 }
 
