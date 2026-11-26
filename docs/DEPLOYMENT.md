@@ -104,7 +104,8 @@ All `/api/v1` routes require `Authorization: Bearer $ADMIN_API_TOKEN`.
 
 - `GET/POST /api/v1/groups`
 - `GET/PATCH /api/v1/groups/{id}`
-- `POST /api/v1/groups/{id}/credentials`
+- `GET/POST /api/v1/groups/{id}/credentials`
+- `POST /api/v1/credentials/{id}/rotate-secret` (returns the new secret once)
 - `PATCH/DELETE /api/v1/credentials/{id}`
 - `GET/POST /api/v1/groups/{id}/proxies`
 - `PATCH/DELETE /api/v1/proxies/{id}`
