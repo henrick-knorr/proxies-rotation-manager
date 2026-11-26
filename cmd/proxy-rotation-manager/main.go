@@ -96,6 +96,7 @@ func run() error {
 		ConnectTimeout:10*time.Second,
 		MaxAttempts:3,
 		Observer:observer,
+		MetricsObserver:store,
 		Tracker:selector,
 		AttemptsForGroup:func(callCtx context.Context,groupID string)int{
 			group,err:=store.GetGroup(callCtx,groupID);if err!=nil{return 3};return group.MaxAttempts
