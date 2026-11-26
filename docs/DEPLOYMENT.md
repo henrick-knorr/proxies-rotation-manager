@@ -83,7 +83,7 @@ curl -sS -X POST "http://127.0.0.1:8080/api/v1/groups/$GROUP_ID/proxies/import/p
 JSON
 ```
 
-This checkpoint provides preview only; it does not yet commit imported rows. Add proxies individually using the endpoint below until bulk commit is implemented.
+A preview returns a one-time `preview_token` when at least one valid, non-duplicate row is present. The token is group-bound, expires after 10 minutes, and is invalidated after one commit attempt. Commit exactly the reviewed preview by passing that token (not the original URI lines):
 
 Add an upstream proxy. The URI is encrypted at rest; normal proxy-list responses never return its password:
 
@@ -124,6 +124,8 @@ All `/api/v1` routes require `Authorization: Bearer $ADMIN_API_TOKEN`.
 - `GET/POST /api/v1/groups/{id}/proxies`
 - `PATCH/DELETE /api/v1/proxies/{id}`
 - `PUT /api/v1/groups/{id}/policy`
+- `GET /api/v1/groups/{id}/stats`
+- `POST /api/v1/groups/{id}/proxies/import/preview` and `POST /api/v1/groups/{id}/proxies/import`
 - `GET /healthz` (local container health check)
 
 Policy updates are applied to the live rotation selector, health monitor, and group connection limiter without restarting the process.
@@ -138,15 +140,16 @@ Policy updates are applied to the live rotation selector, health monitor, and gr
 - No GitHub Actions or hosted CI is used. Run `make fmt`, `make test`, and `make build` in a Go 1.23+ environment before deployment.
 
 
-### Commit a validated URI batch
+### Commit the reviewed URI batch
 
-After reviewing the preview, submit the URI lines to the authenticated commit endpoint:
+Capture the token from the preview response:
 
 ```sh
-curl -X POST "$API/api/v1/groups/$GROUP_ID/proxies/import" \\
-  -H "Authorization: Bearer $ADMIN_TOKEN" \\
-  -H 'Content-Type: application/json' \\
-  --data '{"lines":["socks5://user:password@proxy.example:1080","http://proxy2.example:8080"]}'
+PREVIEW_TOKEN="paste-preview-token-from-response"
+curl -sS -X POST "http://127.0.0.1:8080/api/v1/groups/$GROUP_ID/proxies/import" \
+  -H "Authorization: Bearer $ADMIN_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "$(jq -n --arg token "$PREVIEW_TOKEN" '{preview_token:$token}')"
 ```
 
-The commit is all-or-nothing: any invalid URI or duplicate (including a duplicate already in the group) rejects the complete batch. Blank lines and lines beginning with `#` are ignored. The current importer accepts URI lines, not CSV, and does not apply row-level selections.
+The token is one-time and group-bound. The database transaction rechecks duplicates at commit time, so a stale preview cannot create duplicates or partially persist a batch. If commit fails or the token expires, run preview again. URI lines are supported; CSV and row-level selection are not implemented.
