@@ -1,6 +1,6 @@
 # Implementation Roadmap
 
-Planning baseline: 2026-11-26
+Planning baseline: 2026-11-27
 
 ## Phase 0 — Specification and repository foundation
 
