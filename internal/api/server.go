@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -343,12 +344,32 @@ func proxyImportKey(protocol,host string,port uint16,username string)string {
 	return strings.ToLower(protocol)+"|"+strings.ToLower(host)+"|"+strconv.Itoa(int(port))+"|"+username
 }
 
-func (s *Server) updateProxy(w http.ResponseWriter,r *http.Request) {
-	var request struct{Enabled *bool `json:"enabled"`}
-	if !decodeJSON(w,r,&request){return}
-	if request.Enabled==nil{writeError(w,http.StatusBadRequest,"enabled is required");return}
-	if err:=s.store.SetProxyEnabled(r.Context(),r.PathValue("id"),*request.Enabled);err!=nil{writeError(w,http.StatusNotFound,"proxy not found");return}
-	writeJSON(w,http.StatusOK,map[string]bool{"enabled":*request.Enabled})
+func (s *Server) updateProxy(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		URI *string `json:"uri"`
+		Enabled *bool `json:"enabled"`
+		Weight *int `json:"weight"`
+		MaxConnections *int `json:"max_connections"`
+		Tags *[]string `json:"tags"`
+		Provider *string `json:"provider"`
+		Region *string `json:"region"`
+		Notes *string `json:"notes"`
+	}
+	if !decodeJSON(w, r, &request) { return }
+	err := s.store.UpdateProxy(r.Context(), r.PathValue("id"), storage.ProxyUpdate{
+		URI:request.URI, Enabled:request.Enabled, Weight:request.Weight,
+		MaxConnections:request.MaxConnections, Tags:request.Tags,
+		Provider:request.Provider, Region:request.Region, Notes:request.Notes,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "proxy not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "could not update upstream proxy")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"updated":true})
 }
 
 func (s *Server) deleteProxy(w http.ResponseWriter,r *http.Request) {
