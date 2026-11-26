@@ -238,7 +238,7 @@ func (d *Dialer) dialSOCKS5(ctx context.Context, p Proxy, target string) (net.Co
 	if _, err = io.ReadFull(conn, methodReply[:]); err != nil { return nil, err }
 	if methodReply[0] != 5 || methodReply[1] == 255 { return nil, errors.New("SOCKS5 upstream rejected authentication methods") }
 	if methodReply[1] == 2 {
-		if p.Username == "" || len(p.Username) > 255 || len(p.Password) > 255 { return nil, errors.New("SOCKS5 upstream credentials are missing or too long") }
+		if p.Username == "" || p.Password == "" || len(p.Username) > 255 || len(p.Password) > 255 { return nil, errors.New("SOCKS5 upstream username/password are missing or too long") }
 		auth := []byte{1, byte(len(p.Username))}
 		auth = append(auth, p.Username...)
 		auth = append(auth, byte(len(p.Password)))
