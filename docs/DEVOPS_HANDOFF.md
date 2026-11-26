@@ -127,4 +127,5 @@ Do not mark this checkpoint production-ready until:
 
 - `GET /api/v1/groups/{id}/usage?hours=24`: per-proxy connection-establishment attempt, connected, and failed counts for 1–720 hours; includes at most the latest 100 group-scoped selection events. This is not byte-level traffic accounting and does not measure established tunnel duration.
 - `GET /api/v1/audit?limit=100`: latest successful management mutations, capped at 500. Audit records contain method, resource identifier, timestamp, and HTTP status only. Request bodies and proxy credentials are deliberately not recorded.
+- Audit metadata is pruned hourly; default retention is 90 days. Set `AUDIT_EVENT_RETENTION` to a duration (minimum accepted retention is seven days; shorter values fall back to 90 days).
 - Audit writes are best-effort after successful mutations; audit persistence failure does not roll back an already-completed management operation. DevOps should verify database permissions and inspect audit continuity during restart/backup tests.
