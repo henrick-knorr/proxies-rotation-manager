@@ -3,6 +3,7 @@ package health
 import (
 	"context"
 	"errors"
+	"math/rand"
 	"sync"
 	"time"
 
@@ -84,6 +85,14 @@ func (w *Worker) scan(ctx context.Context,concurrency int)error {
 			go func(g GroupConfig,p upstream.Proxy){
 				defer wg.Done()
 				defer func(){<-sem}()
+				jitter:=time.Duration(rand.Int63n(int64(1500*time.Millisecond)))
+				timer:=time.NewTimer(jitter)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
 				probeCtx,cancel:=context.WithTimeout(ctx,g.HealthTimeout)
 				defer cancel()
 				endpoint:=w.Prober.ProbeEndpoint(probeCtx,p)
