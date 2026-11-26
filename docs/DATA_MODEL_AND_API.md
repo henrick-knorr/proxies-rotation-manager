@@ -62,11 +62,13 @@ Credential creation returns a generated or supplied secret once. Later reads nev
 - POST /api/v1/groups/{groupID}/proxies/import/preview (implemented: secret-safe URI preview and one-time token)
 - POST /api/v1/groups/{groupID}/proxies/import (implemented: atomic commit of preview token)
 - GET /api/v1/groups/{groupID}/stats (implemented: summary counts)
+- GET /api/v1/groups/{groupID}/usage (implemented: per-proxy connection-establishment outcomes and latest 100 group-scoped events; default 24-hour window, configurable 1–720 hours)
 
 The implemented preview accepts up to 500 URI lines (`socks5://`, `http://`, `https://`), ignores blank and comment lines, validates each URI, detects duplicates against the target group and within the submitted batch, and returns only non-secret parsed fields. Preview is read-only. `POST /api/v1/groups/{groupID}/proxies/import` commits the preview-token batch atomically; blank/comment lines are ignored during preview and any duplicate discovered at commit time rejects the entire transaction. The preview returns a high-entropy, one-time token bound to the target group and valid, non-duplicate rows. Tokens expire after 10 minutes and are held in memory (restart invalidates them). Commit accepts only the preview token; it does not accept replacement URI lines. The storage transaction rechecks duplicates to prevent stale-preview races and rejects the entire batch if the group changed. CSV parsing, row selection, and update-existing behavior are not implemented yet.
 
 ### Policies, health, and operations
 - GET /api/v1/groups/{groupID}/stats (implemented: group status, proxy enabled/disabled and health counts, credential enabled/disabled counts)
+- GET /api/v1/groups/{groupID}/usage (implemented: per-proxy attempt/connected/failed totals and latest 100 selection events within a bounded time window)
 - GET /api/v1/groups/{groupID}/health (implemented: persisted per-proxy state, failure counters, timestamps, cooldown, and redacted diagnostics)
 - GET /api/v1/groups/{groupID}/policy (implemented)
 - POST /api/v1/proxies/{proxyID}/test (implemented: explicit upstream connectivity test)
