@@ -141,7 +141,7 @@ func (s *Store) MarkCredentialUsed(ctx context.Context,id string) error {
 
 func (s *Store) CreateProxy(ctx context.Context,p ProxyRecord)(string,error) {
 	if p.GroupID==""||p.Host==""||p.Port==0{return "",errors.New("group, host, and valid port are required")}
-	if strings.ContainsAny(p.Host,"\\r\\n\\t /") { return "",errors.New("proxy host contains invalid characters") }
+	if strings.ContainsAny(p.Host,"\r\n\t /") { return "",errors.New("proxy host contains invalid characters") }
 	p.Protocol=strings.ToLower(p.Protocol)
 	if p.Protocol!="socks5"&&p.Protocol!="http"&&p.Protocol!="https"{return "",upstream.ErrUnsupportedScheme}
 	if p.Weight<0||p.Weight>1000000{return "",errors.New("proxy weight is outside allowed range")}
