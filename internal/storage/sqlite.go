@@ -70,10 +70,10 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err != nil { return fmt.Errorf("begin schema migration: %w", err) }
 	defer tx.Rollback()
 
-	if _, err := tx.ExecContext(ctx, \`CREATE TABLE IF NOT EXISTS schema_migrations (
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version INTEGER PRIMARY KEY,
 		applied_at TEXT NOT NULL
-	)\`); err != nil { return fmt.Errorf("create migration table: %w", err) }
+	)`); err != nil { return fmt.Errorf("create migration table: %w", err) }
 
 	var current int
 	err = tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(version), 0) FROM schema_migrations").Scan(&current)
@@ -94,7 +94,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 	return nil
 }
 
-const schemaV1 = \`
+const schemaV1 = `
 CREATE TABLE groups (
 	id TEXT PRIMARY KEY,
 	name TEXT NOT NULL UNIQUE,
@@ -183,4 +183,4 @@ CREATE TABLE audit_events (
 	summary_json TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX audit_events_time_idx ON audit_events(occurred_at);
-\`;
+`;
