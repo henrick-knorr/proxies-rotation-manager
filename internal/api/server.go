@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"runtime"
+	"sort"
 	"strings"
 	"strconv"
 	"sync"
@@ -619,21 +620,6 @@ func (s *Server) groupUsage(w http.ResponseWriter, r *http.Request) {
 		hours = value
 	}
 	since := time.Now().UTC().Add(-time.Duration(hours) * time.Hour).Format("2006-01-02T15:04:05.000000000Z")
-	rows, err := s.store.DB().QueryContext(r.Context(), `
-		SELECT p.id, p.protocol, p.host, p.port,
-			COUNT(e.id),
-			SUM(CASE WHEN e.result='connected' THEN 1 ELSE 0 END),
-			SUM(CASE WHEN e.result='failed' THEN 1 ELSE 0 END),
-			MAX(e.selected_at)
-		FROM upstream_proxies p
-		LEFT JOIN proxy_selection_events e ON e.proxy_id=p.id AND e.group_id=p.group_id AND e.selected_at>=?
-		WHERE p.group_id=?
-		GROUP BY p.id, p.protocol, p.host, p.port
-		ORDER BY COUNT(e.id) DESC, p.id ASC`, since, groupID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "could not load proxy usage")
-		return
-	}
 	type proxyUsage struct {
 		ProxyID string `json:"proxy_id"`
 		Protocol string `json:"protocol"`
@@ -642,65 +628,101 @@ func (s *Server) groupUsage(w http.ResponseWriter, r *http.Request) {
 		Attempts int64 `json:"attempts"`
 		Connected int64 `json:"connected"`
 		Failed int64 `json:"failed"`
+		RetryAttempts int64 `json:"retry_attempts"`
+		LatencySamples int `json:"latency_samples"`
+		AverageLatencyMS float64 `json:"average_latency_ms"`
+		P50LatencyMS int64 `json:"p50_latency_ms"`
+		P95LatencyMS int64 `json:"p95_latency_ms"`
 		LastAttempt string `json:"last_attempt,omitempty"`
 	}
 	usage := make([]proxyUsage, 0)
+	index := make(map[string]int)
+	rows, err := s.store.DB().QueryContext(r.Context(), `
+		SELECT p.id, p.protocol, p.host, p.port,
+			COUNT(e.id),
+			SUM(CASE WHEN e.result='connected' THEN 1 ELSE 0 END),
+			SUM(CASE WHEN e.result='failed' THEN 1 ELSE 0 END),
+			SUM(CASE WHEN e.attempt_number>1 THEN 1 ELSE 0 END),
+			MAX(e.selected_at)
+		FROM upstream_proxies p
+		LEFT JOIN proxy_selection_events e ON e.proxy_id=p.id AND e.group_id=p.group_id AND e.selected_at>=?
+		WHERE p.group_id=?
+		GROUP BY p.id, p.protocol, p.host, p.port
+		ORDER BY COUNT(e.id) DESC, p.id ASC`, since, groupID)
+	if err != nil { writeError(w, http.StatusInternalServerError, "could not load proxy usage"); return }
 	for rows.Next() {
 		var item proxyUsage
-		var connected, failed sql.NullInt64
+		var connected, failed, retry sql.NullInt64
 		var last sql.NullString
-		if err := rows.Scan(&item.ProxyID, &item.Protocol, &item.Host, &item.Port, &item.Attempts, &connected, &failed, &last); err != nil {
-			_ = rows.Close()
-			writeError(w, http.StatusInternalServerError, "could not read proxy usage")
-			return
+		if err := rows.Scan(&item.ProxyID, &item.Protocol, &item.Host, &item.Port, &item.Attempts, &connected, &failed, &retry, &last); err != nil {
+			_ = rows.Close(); writeError(w, http.StatusInternalServerError, "could not read proxy usage"); return
 		}
-		item.Connected, item.Failed = connected.Int64, failed.Int64
+		item.Connected, item.Failed, item.RetryAttempts = connected.Int64, failed.Int64, retry.Int64
 		if last.Valid { item.LastAttempt = last.String }
+		index[item.ProxyID] = len(usage)
 		usage = append(usage, item)
 	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		writeError(w, http.StatusInternalServerError, "could not read proxy usage")
-		return
-	}
+	if err := rows.Err(); err != nil { _ = rows.Close(); writeError(w, http.StatusInternalServerError, "could not read proxy usage"); return }
 	_ = rows.Close()
 
+	// Percentiles use the latest 10,000 measured attempts per group to bound
+	// response work even when operators request the maximum 30-day window.
+	latencyRows, err := s.store.DB().QueryContext(r.Context(), `
+		SELECT proxy_id, duration_ms FROM proxy_selection_events
+		WHERE group_id=? AND selected_at>=? AND duration_ms>0
+		ORDER BY id DESC LIMIT 10000`, groupID, since)
+	if err != nil { writeError(w, http.StatusInternalServerError, "could not load latency samples"); return }
+	latencies := make(map[string][]int64)
+	for latencyRows.Next() {
+		var id string
+		var duration int64
+		if err := latencyRows.Scan(&id, &duration); err != nil {
+			_ = latencyRows.Close(); writeError(w, http.StatusInternalServerError, "could not read latency samples"); return
+		}
+		if _, ok := index[id]; ok { latencies[id] = append(latencies[id], duration) }
+	}
+	if err := latencyRows.Err(); err != nil { _ = latencyRows.Close(); writeError(w, http.StatusInternalServerError, "could not read latency samples"); return }
+	_ = latencyRows.Close()
+	for id, samples := range latencies {
+		sort.Slice(samples, func(i,j int) bool { return samples[i] < samples[j] })
+		item := &usage[index[id]]
+		item.LatencySamples = len(samples)
+		var total int64
+		for _, value := range samples { total += value }
+		item.AverageLatencyMS = float64(total) / float64(len(samples))
+		item.P50LatencyMS = samples[(len(samples)-1)*50/100]
+		item.P95LatencyMS = samples[(len(samples)-1)*95/100]
+	}
+
 	eventRows, err := s.store.DB().QueryContext(r.Context(), `
-		SELECT proxy_id, selected_at, result, failure_category
+		SELECT proxy_id, selected_at, result, failure_category, attempt_number, duration_ms
 		FROM proxy_selection_events
 		WHERE group_id=? AND selected_at>=?
 		ORDER BY id DESC LIMIT 100`, groupID, since)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "could not load recent proxy events")
-		return
-	}
+	if err != nil { writeError(w, http.StatusInternalServerError, "could not load recent proxy events"); return }
 	type usageEvent struct {
 		ProxyID string `json:"proxy_id"`
 		At string `json:"at"`
 		Result string `json:"result"`
 		FailureCategory string `json:"failure_category,omitempty"`
+		AttemptNumber int `json:"attempt_number"`
+		DurationMS int64 `json:"duration_ms"`
 	}
 	events := make([]usageEvent, 0, 100)
 	for eventRows.Next() {
 		var event usageEvent
-		if err := eventRows.Scan(&event.ProxyID, &event.At, &event.Result, &event.FailureCategory); err != nil {
-			_ = eventRows.Close()
-			writeError(w, http.StatusInternalServerError, "could not read recent proxy events")
-			return
+		if err := eventRows.Scan(&event.ProxyID, &event.At, &event.Result, &event.FailureCategory, &event.AttemptNumber, &event.DurationMS); err != nil {
+			_ = eventRows.Close(); writeError(w, http.StatusInternalServerError, "could not read recent proxy events"); return
 		}
 		events = append(events, event)
 	}
-	if err := eventRows.Err(); err != nil {
-		_ = eventRows.Close()
-		writeError(w, http.StatusInternalServerError, "could not read recent proxy events")
-		return
-	}
+	if err := eventRows.Err(); err != nil { _ = eventRows.Close(); writeError(w, http.StatusInternalServerError, "could not read recent proxy events"); return }
 	_ = eventRows.Close()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"group_id": groupID, "window_hours": hours, "proxies": usage, "recent_events": events,
+		"group_id": groupID, "window_hours": hours, "latency_sample_cap": 10000,
+		"proxies": usage, "recent_events": events,
 	})
 }
-
 
 // statusRecorder captures only the response status for audit metadata.
 type statusRecorder struct {
