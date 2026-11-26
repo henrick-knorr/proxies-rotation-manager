@@ -66,6 +66,8 @@ type Server struct {
 	Dialer        Dialer
 	Limiter       ConnectionLimiter
 	AuthGuard     AuthGuard
+	MaxConcurrentHandshakes int
+	handshakeSlots chan struct{}
 	activeMu sync.Mutex
 	active map[net.Conn]struct{}
 	HandshakeTimeout time.Duration
@@ -78,6 +80,9 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 	if s.Authenticator == nil || s.Dialer == nil {
 		return ErrNoDialer
 	}
+	handshakeLimit:=s.MaxConcurrentHandshakes
+	if handshakeLimit<=0{handshakeLimit=256}
+	s.handshakeSlots=make(chan struct{},handshakeLimit)
 	done := make(chan struct{})
 	go func() {
 		select {
@@ -104,10 +109,19 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 			_ = conn.Close()
 			continue
 		}
+		select {
+		case s.handshakeSlots<-struct{}{}:
+		default:
+			s.untrack(conn)
+			_ = conn.Close()
+			continue
+		}
+		var releaseOnce sync.Once
+		releaseHandshake:=func(){releaseOnce.Do(func(){<-s.handshakeSlots})}
 		go func() {
 			defer conn.Close()
 			defer s.untrack(conn)
-			_ = s.handle(ctx, conn)
+			_ = s.handle(ctx, conn,releaseHandshake)
 		}()
 	}
 }
@@ -134,7 +148,8 @@ func (s *Server) closeActive() {
 	for conn:=range s.active{_ = conn.Close();delete(s.active,conn)}
 }
 
-func (s *Server) handle(parent context.Context, client net.Conn) error {
+func (s *Server) handle(parent context.Context, client net.Conn,releaseHandshake func()) error {
+	defer releaseHandshake()
 	timeout := s.HandshakeTimeout
 	if timeout <= 0 {
 		timeout = 10 * time.Second
@@ -157,9 +172,10 @@ func (s *Server) handle(parent context.Context, client net.Conn) error {
 	if err != nil {
 		return err
 	}
-	// Handshake deadlines must not expire a client while a slower upstream
-	// connection attempt or bounded failover is still in progress.
+	// Handshake deadlines and handshake slots must not constrain the tunnel
+	// while upstream connection attempts or the TCP relay are active.
 	_ = client.SetDeadline(time.Time{})
+	releaseHandshake()
 	if s.Limiter != nil {
 		release, allowed := s.Limiter.Acquire(groupID)
 		if !allowed {
