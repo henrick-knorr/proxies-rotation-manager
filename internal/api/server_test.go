@@ -388,3 +388,20 @@ func TestDiagnosticBundleIsAuthenticatedAndRedactsSecrets(t *testing.T) {
 		if !strings.Contains(body, expected) { t.Fatalf("diagnostic bundle missing %q: %s", expected, body) }
 	}
 }
+
+
+func TestEmbeddedDashboardIsPublicShellWithSecurityHeaders(t *testing.T) {
+	server, _ := testServer(t)
+	rec := apiRequest(server, "", "GET", "/", "")
+	if rec.Code != http.StatusOK { t.Fatalf("dashboard status=%d body=%s", rec.Code, rec.Body.String()) }
+	if !strings.Contains(rec.Body.String(), "Proxy Rotation Manager") { t.Fatal("dashboard title missing") }
+	for header, want := range map[string]string{
+		"Content-Security-Policy":"default-src 'self'",
+		"X-Frame-Options":"DENY",
+		"X-Content-Type-Options":"nosniff",
+		"Cache-Control":"no-store",
+		"Permissions-Policy":"camera=()",
+	} {
+		if got := rec.Header().Get(header); !strings.Contains(got, want) { t.Fatalf("%s=%q want substring %q", header, got, want) }
+	}
+}
