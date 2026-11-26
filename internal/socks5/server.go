@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -70,6 +71,7 @@ type Server struct {
 	handshakeSlots chan struct{}
 	activeMu sync.Mutex
 	active map[net.Conn]struct{}
+	tunnels map[net.Conn]ActiveTunnel
 	paused bool
 	HandshakeTimeout time.Duration
 	// RelayTimeout is an idle timeout refreshed by successful reads and writes.
@@ -142,6 +144,50 @@ type GatewayStatus struct {
 	Paused bool `json:"paused"`
 	ActiveConnections int `json:"active_connections"`
 }
+
+// ActiveTunnel describes a successfully established SOCKS5 CONNECT session.
+// It deliberately excludes inbound usernames and upstream credentials.
+type ActiveTunnel struct {
+	GroupID string `json:"group_id"`
+	ClientAddress string `json:"client_address"`
+	Destination string `json:"destination"`
+	UpstreamAddress string `json:"upstream_address"`
+	ConnectedAt time.Time `json:"connected_at"`
+	DurationSeconds float64 `json:"duration_seconds"`
+}
+
+func (s *Server) trackTunnel(client net.Conn, groupID, destination, upstreamAddress string) {
+	s.activeMu.Lock()
+	defer s.activeMu.Unlock()
+	if s.tunnels == nil { s.tunnels = make(map[net.Conn]ActiveTunnel) }
+	clientAddress := ""
+	if client.RemoteAddr() != nil { clientAddress = client.RemoteAddr().String() }
+	s.tunnels[client] = ActiveTunnel{
+		GroupID:groupID, ClientAddress:clientAddress, Destination:destination,
+		UpstreamAddress:upstreamAddress, ConnectedAt:time.Now().UTC(),
+	}
+}
+
+func (s *Server) untrackTunnel(client net.Conn) {
+	s.activeMu.Lock()
+	delete(s.tunnels, client)
+	s.activeMu.Unlock()
+}
+
+// ActiveTunnels returns a point-in-time snapshot of established CONNECT sessions.
+func (s *Server) ActiveTunnels() []ActiveTunnel {
+	s.activeMu.Lock()
+	defer s.activeMu.Unlock()
+	now := time.Now()
+	result := make([]ActiveTunnel, 0, len(s.tunnels))
+	for _, tunnel := range s.tunnels {
+		tunnel.DurationSeconds = now.Sub(tunnel.ConnectedAt).Seconds()
+		result = append(result, tunnel)
+	}
+	sort.Slice(result, func(i,j int) bool { return result[i].ConnectedAt.Before(result[j].ConnectedAt) })
+	return result
+}
+
 func (s *Server) Status() GatewayStatus {
 	s.activeMu.Lock()
 	defer s.activeMu.Unlock()
@@ -231,6 +277,8 @@ func (s *Server) handle(parent context.Context, client net.Conn,releaseHandshake
 		return err
 	}
 	defer upstream.Close()
+	s.trackTunnel(client, groupID, net.JoinHostPort(host, strconv.Itoa(int(port))), upstream.RemoteAddr().String())
+	defer s.untrackTunnel(client)
 	// The gateway does not expose the upstream proxy's local socket address
 	// as the target's bound address; return the protocol's unspecified address.
 	if err := writeReply(client, repSucceeded, nil); err != nil {
