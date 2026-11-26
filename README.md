@@ -10,7 +10,7 @@ Inbound username/password credentials select isolated proxy groups. Each group h
 
 ## Status
 
-Phase 1/2 runtime implementation is in progress. The repository now contains a service entry point, authenticated SOCKS5 gateway, SOCKS5/HTTP CONNECT/HTTPS adapters, group-aware rotation and bounded failover, active-tunnel tracking, connection limits, SQLite schema/repositories, Argon2id inbound credential hashes, AES-GCM upstream-secret encryption, a health state machine/probe worker, a bearer-token management API, and Docker packaging. Automated tests have been committed but have not yet been executed in this environment. The React dashboard and subscription/OmniRoute extensions remain planned; the API is currently the management interface. Do not treat this as a verified production release.
+Phase 1/2 runtime implementation is in progress. The repository now contains a service entry point, authenticated SOCKS5 gateway, SOCKS5/HTTP CONNECT/HTTPS adapters, group-aware rotation and bounded failover, active-tunnel tracking, connection limits, SQLite schema/repositories, Argon2id inbound credential hashes, AES-GCM upstream-secret encryption, a health state machine/probe worker, a bearer-token management API with per-group statistics and secret-safe URI import preview, and Docker packaging. Automated tests have been committed but have not yet been executed in this environment. Bulk import commit is not implemented yet. The React dashboard and subscription/OmniRoute extensions remain planned; the API is currently the management interface. Do not treat this as a verified production release.
 
 ## Planning documents
 
