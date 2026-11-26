@@ -83,7 +83,6 @@ type ProxySummary struct {
 	Weight int `json:"weight"`
 	MaxConnections int `json:"max_connections"`
 	HealthState string `json:"health_state"`
-	ActiveConnections int `json:"active_connections"`
 }
 
 type ProxyRecord struct {
