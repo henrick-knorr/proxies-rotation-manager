@@ -697,7 +697,7 @@ func (s *Server) groupUsage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	eventRows, err := s.store.DB().QueryContext(r.Context(), `
-		SELECT proxy_id, selected_at, result, failure_category, attempt_number, duration_ms
+		SELECT proxy_id, selected_at, result, failure_category, attempt_number, duration_ms, attempt_chain_id
 		FROM proxy_selection_events
 		WHERE group_id=? AND selected_at>=?
 		ORDER BY id DESC LIMIT 100`, groupID, since)
@@ -709,20 +709,31 @@ func (s *Server) groupUsage(w http.ResponseWriter, r *http.Request) {
 		FailureCategory string `json:"failure_category,omitempty"`
 		AttemptNumber int `json:"attempt_number"`
 		DurationMS int64 `json:"duration_ms"`
+		AttemptChainID string `json:"attempt_chain_id,omitempty"`
 	}
 	events := make([]usageEvent, 0, 100)
 	for eventRows.Next() {
 		var event usageEvent
-		if err := eventRows.Scan(&event.ProxyID, &event.At, &event.Result, &event.FailureCategory, &event.AttemptNumber, &event.DurationMS); err != nil {
+		if err := eventRows.Scan(&event.ProxyID, &event.At, &event.Result, &event.FailureCategory, &event.AttemptNumber, &event.DurationMS, &event.AttemptChainID); err != nil {
 			_ = eventRows.Close(); writeError(w, http.StatusInternalServerError, "could not read recent proxy events"); return
 		}
 		events = append(events, event)
 	}
 	if err := eventRows.Err(); err != nil { _ = eventRows.Close(); writeError(w, http.StatusInternalServerError, "could not read recent proxy events"); return }
 	_ = eventRows.Close()
+	var failoverChains int64
+	if err := s.store.DB().QueryRowContext(r.Context(), `
+		SELECT COUNT(*) FROM (
+			SELECT attempt_chain_id FROM proxy_selection_events
+			WHERE group_id=? AND selected_at>=? AND attempt_chain_id<>''
+			GROUP BY attempt_chain_id HAVING MAX(attempt_number)>1
+		)`, groupID, since).Scan(&failoverChains); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not summarize failover chains")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"group_id": groupID, "window_hours": hours, "latency_sample_cap": 10000,
-		"proxies": usage, "recent_events": events,
+		"failover_chains": failoverChains, "proxies": usage, "recent_events": events,
 	})
 }
 
