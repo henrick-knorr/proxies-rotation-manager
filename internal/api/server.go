@@ -105,7 +105,8 @@ func (s *Server) Handler()http.Handler {
 	mux.Handle("GET /api/v1/groups/{id}/health",s.protect(http.HandlerFunc(s.groupHealth)))
 	mux.Handle("GET /api/v1/groups/{id}/policy",s.protect(http.HandlerFunc(s.getPolicy)))
 	mux.Handle("PUT /api/v1/groups/{id}/policy",s.protect(http.HandlerFunc(s.updatePolicy)))
-	return securityHeaders(mux)
+	mux.Handle("GET /api/v1/audit", s.protect(http.HandlerFunc(s.listAuditEvents)))
+	return securityHeaders(s.auditMutations(mux))
 }
 
 func (s *Server) protect(next http.Handler)http.Handler {
@@ -651,4 +652,85 @@ func (s *Server) groupUsage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"group_id": groupID, "window_hours": hours, "proxies": usage, "recent_events": events,
 	})
+}
+
+
+// statusRecorder captures only the response status for audit metadata.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+func (w *statusRecorder) WriteHeader(status int) {
+	if w.status != 0 { return }
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+func (w *statusRecorder) Write(data []byte) (int, error) {
+	if w.status == 0 { w.WriteHeader(http.StatusOK) }
+	return w.ResponseWriter.Write(data)
+}
+
+// auditMutations records successful management mutations without storing
+// request bodies, credentials, proxy URIs, or other secret-bearing values.
+func (s *Server) auditMutations(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost && r.Method != http.MethodPut && r.Method != http.MethodPatch && r.Method != http.MethodDelete {
+			next.ServeHTTP(w, r)
+			return
+		}
+		recorder := &statusRecorder{ResponseWriter:w}
+		next.ServeHTTP(recorder, r)
+		status := recorder.status
+		if status >= 200 && status < 400 && strings.HasPrefix(r.URL.Path, "/api/v1/") {
+			targetID := r.PathValue("id")
+			if targetID == "" { targetID = r.URL.Path }
+			summary, _ := json.Marshal(map[string]int{"http_status":status})
+			_, err := s.store.DB().ExecContext(r.Context(),
+				"INSERT INTO audit_events(actor_id,action,target_type,target_id,occurred_at,summary_json) VALUES(?,?,?,?,?,?)",
+				"admin_api_token", r.Method, "api_resource", targetID, time.Now().UTC().Format(time.RFC3339Nano), string(summary))
+			if err != nil { /* Audit failure must not change an already completed operation. */ }
+		}
+	})
+}
+
+func (s *Server) listAuditEvents(w http.ResponseWriter, r *http.Request) {
+	limit := 100
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		value, err := strconv.Atoi(raw)
+		if err != nil || value < 1 || value > 500 {
+			writeError(w, http.StatusBadRequest, "limit must be between 1 and 500")
+			return
+		}
+		limit = value
+	}
+	rows, err := s.store.DB().QueryContext(r.Context(),
+		"SELECT id,actor_id,action,target_type,target_id,occurred_at,summary_json FROM audit_events ORDER BY id DESC LIMIT ?", limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load audit events")
+		return
+	}
+	defer rows.Close()
+	type auditEvent struct {
+		ID int64 `json:"id"`
+		Actor string `json:"actor"`
+		Action string `json:"action"`
+		TargetType string `json:"target_type"`
+		TargetID string `json:"target_id"`
+		OccurredAt string `json:"occurred_at"`
+		Summary json.RawMessage `json:"summary"`
+	}
+	events := make([]auditEvent, 0)
+	for rows.Next() {
+		var event auditEvent
+		if err := rows.Scan(&event.ID,&event.Actor,&event.Action,&event.TargetType,&event.TargetID,&event.OccurredAt,&event.Summary); err != nil {
+			writeError(w, http.StatusInternalServerError, "could not read audit events")
+			return
+		}
+		events = append(events, event)
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not read audit events")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"events":events})
 }
