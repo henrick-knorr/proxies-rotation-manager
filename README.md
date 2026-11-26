@@ -22,6 +22,7 @@ Phase 1/2 runtime implementation is in progress. The repository now contains a s
 - [Deployment and management API setup](docs/DEPLOYMENT.md)
 - [Subscription management and OmniRoute integration extensions](docs/SUBSCRIPTIONS_AND_OMNIROUTE.md)
 - [Implementation roadmap](docs/ROADMAP.md)
+- [DevOps debugging and test handoff](docs/DEVOPS_HANDOFF.md)
 
 ## Optional extensions
 
