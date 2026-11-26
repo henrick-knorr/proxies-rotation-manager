@@ -119,24 +119,39 @@ func TestProxyImportPreviewValidatesAndFindsDuplicates(t *testing.T) {
 }
 
 
-func TestProxyImportCommitIsAtomic(t *testing.T) {
+func TestProxyImportCommitIsAtomicAndPreviewBound(t *testing.T) {
 	server, token := testServer(t)
 	group, err := server.store.CreateGroup(context.Background(), "import-commit", "")
 	if err != nil { t.Fatal(err) }
 
-	body := `{"lines":["socks5://u1:p1@127.0.0.1:1080","http://u2:p2@127.0.0.2:8080"]}`
-	rec := apiRequest(server, token, "POST", "/api/v1/groups/"+group.ID+"/proxies/import", body)
+	previewBody := `{"lines":["socks5://u1:p1@127.0.0.1:1080","http://u2:p2@127.0.0.2:8080"]}`
+	preview := apiRequest(server, token, "POST", "/api/v1/groups/"+group.ID+"/proxies/import/preview", previewBody)
+	if preview.Code != http.StatusOK { t.Fatalf("preview status=%d body=%s", preview.Code, preview.Body.String()) }
+	var previewResult struct { Token string `json:"preview_token"`; Valid int `json:"valid"` }
+	if err := json.Unmarshal(preview.Body.Bytes(), &previewResult); err != nil { t.Fatal(err) }
+	if previewResult.Token == "" || previewResult.Valid != 2 { t.Fatalf("invalid preview result: %+v", previewResult) }
+
+	commitBody, _ := json.Marshal(map[string]string{"preview_token":previewResult.Token})
+	rec := apiRequest(server, token, "POST", "/api/v1/groups/"+group.ID+"/proxies/import", string(commitBody))
 	if rec.Code != http.StatusCreated { t.Fatalf("import status=%d body=%s", rec.Code, rec.Body.String()) }
 	var result struct { Created int `json:"created"` }
 	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil { t.Fatal(err) }
 	if result.Created != 2 { t.Fatalf("created=%d want=2", result.Created) }
 
-	// The first row is new, but the second duplicates an existing row. Neither
-	// may be committed when any member of the batch conflicts.
-	conflict := `{"lines":["socks5://u3:p3@127.0.0.3:1080","socks5://u1:changed@127.0.0.1:1080"]}`
-	rec = apiRequest(server, token, "POST", "/api/v1/groups/"+group.ID+"/proxies/import", conflict)
-	if rec.Code != http.StatusConflict { t.Fatalf("conflict status=%d body=%s", rec.Code, rec.Body.String()) }
+	// A preview token is one-time and cannot be replayed.
+	rec = apiRequest(server, token, "POST", "/api/v1/groups/"+group.ID+"/proxies/import", string(commitBody))
+	if rec.Code != http.StatusGone { t.Fatalf("replay status=%d want=%d body=%s", rec.Code, http.StatusGone, rec.Body.String()) }
+
+	// A new preview becomes stale if a duplicate is created after preview.
+	stale := apiRequest(server, token, "POST", "/api/v1/groups/"+group.ID+"/proxies/import/preview", `{"lines":["socks5://u3:p3@127.0.0.3:1080"]}`)
+	var staleResult struct { Token string `json:"preview_token"` }
+	if err := json.Unmarshal(stale.Body.Bytes(), &staleResult); err != nil { t.Fatal(err) }
+	manual := apiRequest(server, token, "POST", "/api/v1/groups/"+group.ID+"/proxies", `{"uri":"socks5://u3:p3@127.0.0.3:1080"}`)
+	if manual.Code != http.StatusCreated { t.Fatalf("manual proxy create status=%d", manual.Code) }
+	staleBody, _ := json.Marshal(map[string]string{"preview_token":staleResult.Token})
+	rec = apiRequest(server, token, "POST", "/api/v1/groups/"+group.ID+"/proxies/import", string(staleBody))
+	if rec.Code != http.StatusConflict { t.Fatalf("stale preview status=%d want=%d", rec.Code, http.StatusConflict) }
 	proxies, err := server.store.ListGroupProxiesSummary(context.Background(), group.ID)
 	if err != nil { t.Fatal(err) }
-	if len(proxies) != 2 { t.Fatalf("partial batch persisted: proxy count=%d want=2", len(proxies)) }
+	if len(proxies) != 3 { t.Fatalf("unexpected partial/stale import: proxy count=%d want=3", len(proxies)) }
 }
