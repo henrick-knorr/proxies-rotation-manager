@@ -131,19 +131,20 @@ func (s *Server) listProxies(w http.ResponseWriter,r *http.Request) {
 }
 
 func (s *Server) createProxy(w http.ResponseWriter,r *http.Request) {
-	var request struct{URI string `json:"uri"`;Enabled *bool `json:"enabled"`;Weight *int `json:"weight"`;Tags []string `json:"tags"`}
+	var request struct{URI string `json:"uri"`;Enabled *bool `json:"enabled"`;Weight *int `json:"weight"`;MaxConnections *int `json:"max_connections"`;Tags []string `json:"tags"`}
 	if !decodeJSON(w,r,&request){return}
 	record,err:=storage.ParseProxyRecord(request.URI,r.PathValue("id"))
 	if err!=nil{writeError(w,http.StatusBadRequest,"unsupported or invalid proxy URI");return}
 	if request.Enabled!=nil{record.Enabled=*request.Enabled}
 	if request.Weight!=nil{record.Weight=*request.Weight}
+	if request.MaxConnections!=nil{record.MaxConnections=*request.MaxConnections}
 	if len(request.Tags)>0{
 		encoded,_:=json.Marshal(request.Tags)
 		record.TagsJSON=string(encoded)
 	}
 	id,err:=s.store.CreateProxy(r.Context(),record)
 	if err!=nil{writeError(w,http.StatusBadRequest,"could not create upstream proxy");return}
-	writeJSON(w,http.StatusCreated,map[string]any{"id":id,"group_id":record.GroupID,"protocol":record.Protocol,"host":record.Host,"port":record.Port,"enabled":record.Enabled,"weight":record.Weight})
+	writeJSON(w,http.StatusCreated,map[string]any{"id":id,"group_id":record.GroupID,"protocol":record.Protocol,"host":record.Host,"port":record.Port,"enabled":record.Enabled,"weight":record.Weight,"max_connections":record.MaxConnections})
 }
 
 func (s *Server) updateProxy(w http.ResponseWriter,r *http.Request) {
