@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/dashboard"
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/security"
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/socks5"
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/storage"
@@ -114,6 +115,7 @@ func (s *Server) Handler()http.Handler {
 	mux.Handle("POST /api/v1/gateway/pause",s.protect(http.HandlerFunc(s.pauseGateway)))
 	mux.Handle("POST /api/v1/gateway/resume",s.protect(http.HandlerFunc(s.resumeGateway)))
 	mux.Handle("POST /api/v1/gateway/drain",s.protect(http.HandlerFunc(s.drainGateway)))
+	mux.Handle("/", dashboard.Handler())
 	return securityHeaders(s.auditMutations(mux))
 }
 
