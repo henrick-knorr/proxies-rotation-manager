@@ -66,6 +66,7 @@ Credential creation returns a generated or supplied secret once. Later reads nev
 Import preview returns row number, parsed non-secret fields, validation result, duplicate status, and safe error text. Commit requires a preview token or equivalent validated payload so committed rows match the reviewed preview. Support skip-duplicates and explicit update-existing modes; never overwrite credentials unexpectedly.
 
 ### Policies, health, and operations
+- GET /api/v1/groups/{groupID}/stats (implemented per-group proxy health and credential counts)
 - GET /api/v1/groups/{groupID}/policy
 - PUT /api/v1/groups/{groupID}/policy
 - GET /api/v1/groups/{groupID}/health
