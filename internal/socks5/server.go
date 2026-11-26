@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"syscall"
 	"time"
+
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/upstream"
 )
 
 const (
@@ -90,10 +92,11 @@ func (s *Server) handle(parent context.Context, client net.Conn) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 
-	groupID, err := s.authenticate(ctx, client)
+	groupID, identity, err := s.authenticate(ctx, client)
 	if err != nil {
 		return err
 	}
+	ctx = upstream.WithStickyIdentity(ctx, identity)
 	host, port, err := readConnectRequest(client)
 	if err != nil {
 		return err
@@ -111,18 +114,18 @@ func (s *Server) handle(parent context.Context, client net.Conn) error {
 	return relay(client, upstream, s.RelayTimeout)
 }
 
-func (s *Server) authenticate(ctx context.Context, conn net.Conn) (string, error) {
+func (s *Server) authenticate(ctx context.Context, conn net.Conn) (string, string, error) {
 	var header [2]byte
 	if _, err := io.ReadFull(conn, header[:]); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if header[0] != version5 || header[1] == 0 {
 		_, _ = conn.Write([]byte{version5, methodReject})
-		return "", fmt.Errorf("invalid SOCKS5 greeting")
+		return "", "", fmt.Errorf("invalid SOCKS5 greeting")
 	}
 	methods := make([]byte, int(header[1]))
 	if _, err := io.ReadFull(conn, methods); err != nil {
-		return "", err
+		return "", "", err
 	}
 	hasUserPass := false
 	for _, method := range methods {
@@ -133,46 +136,47 @@ func (s *Server) authenticate(ctx context.Context, conn net.Conn) (string, error
 	}
 	if !hasUserPass {
 		_, _ = conn.Write([]byte{version5, methodReject})
-		return "", ErrAuthentication
+		return "", "", ErrAuthentication
 	}
 	if _, err := conn.Write([]byte{version5, methodUserPass}); err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	var authHeader [2]byte
 	if _, err := io.ReadFull(conn, authHeader[:]); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if authHeader[0] != authVersion || authHeader[1] == 0 {
 		_, _ = conn.Write([]byte{authVersion, 0x01})
-		return "", ErrAuthentication
+		return "", "", ErrAuthentication
 	}
 	username := make([]byte, int(authHeader[1]))
 	if _, err := io.ReadFull(conn, username); err != nil {
-		return "", err
+		return "", "", err
 	}
 	var passwordLen [1]byte
 	if _, err := io.ReadFull(conn, passwordLen[:]); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if passwordLen[0] == 0 {
 		_, _ = conn.Write([]byte{authVersion, 0x01})
-		return "", ErrAuthentication
+		return "", "", ErrAuthentication
 	}
 	password := make([]byte, int(passwordLen[0]))
 	if _, err := io.ReadFull(conn, password); err != nil {
-		return "", err
+		return "", "", err
 	}
 	groupID, err := s.Authenticator.Authenticate(ctx, string(username), string(password))
+	identity := string(username)
 	// Clear credential buffers as soon as authentication has completed.
 	clear(username)
 	clear(password)
 	if err != nil || groupID == "" {
 		_, _ = conn.Write([]byte{authVersion, 0x01})
-		return "", ErrAuthentication
+		return "", "", ErrAuthentication
 	}
 	_, err = conn.Write([]byte{authVersion, 0x00})
-	return groupID, err
+	return groupID, identity, err
 }
 
 func readConnectRequest(conn net.Conn) (string, uint16, error) {
