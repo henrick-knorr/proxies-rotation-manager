@@ -107,3 +107,15 @@ func TestWeightedStrategyExcludesZeroWeight(t *testing.T) {
 		if got.ID != "positive" { t.Fatalf("zero-weight proxy was selected: %q", got.ID) }
 	}
 }
+
+type unsafeCandidates struct { proxies []upstream.Proxy }
+func (s unsafeCandidates) ListGroupProxies(_ context.Context, _ string, _ time.Duration) ([]upstream.Proxy, error) {
+	return s.proxies, nil
+}
+
+func TestSelectorRejectsCrossGroupCandidateFromFaultyStore(t *testing.T) {
+	s := NewSelector(unsafeCandidates{proxies:[]upstream.Proxy{candidate("foreign","group-b")}})
+	if _, err := s.Select(context.Background(), "group-a"); err == nil {
+		t.Fatal("cross-group candidate must never be eligible")
+	}
+}
