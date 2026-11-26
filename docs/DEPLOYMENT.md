@@ -20,7 +20,8 @@ Create a private encryption key and an independent admin API token:
 ```sh
 mkdir -p secrets
 openssl rand -base64 32 > secrets/encryption_key
-chmod 600 secrets/encryption_key
+chmod 700 secrets
+chmod 444 secrets/encryption_key
 printf 'ADMIN_API_TOKEN=%s\nHEALTH_PROBE_TARGET=example.com:443\n' "$(openssl rand -base64 48 | tr -d '\n')" > .env
 chmod 600 .env
 ```
