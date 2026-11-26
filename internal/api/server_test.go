@@ -525,7 +525,7 @@ func TestGroupUsageReportsLatencyPercentilesAndRetryAttribution(t *testing.T) {
 	for _, expected := range []string{
 		`"latency_samples":3`, `"average_latency_ms":83.33333333333333`,
 		`"p50_latency_ms":80`, `"p95_latency_ms":120`,
-		`"retry_attempts":1`, `"attempt_number":2`, `"duration_ms":50`, `"failover_chains":1`, `"attempt_chain_id":"chain-test-001"`,
+		`"retry_attempts":1`, `"attempt_number":2`, `"duration_ms":50`, `"failover_chains":1`, `"recovered_failover_chains":1`, `"attempt_chain_id":"chain-test-001"`,
 		"upstream_timeout",
 	} {
 		if !strings.Contains(body, expected) { t.Fatalf("usage response missing %q: %s", expected, body) }
