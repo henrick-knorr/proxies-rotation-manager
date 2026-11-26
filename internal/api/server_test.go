@@ -502,3 +502,35 @@ func TestProxyImportUpdateRejectsStaleAndAmbiguousMatches(t *testing.T) {
 		t.Fatalf("ambiguous match should be rejected without a commit token: %d %s", ambiguous.Code, ambiguous.Body.String())
 	}
 }
+
+
+func TestGroupUsageReportsLatencyPercentilesAndRetryAttribution(t *testing.T) {
+	server, token := testServer(t)
+	group, err := server.store.CreateGroup(context.Background(), "latency-usage", "")
+	if err != nil { t.Fatal(err) }
+	record, err := storage.ParseProxyRecord("socks5://latency-user:latency-secret@127.0.0.51:1080", group.ID)
+	if err != nil { t.Fatal(err) }
+	proxyID, err := server.store.CreateProxy(context.Background(), record)
+	if err != nil { t.Fatal(err) }
+	for _, event := range []struct{ result, category string; duration time.Duration; attempt int }{
+		{"failed", "upstream_timeout", 120*time.Millisecond, 1},
+		{"connected", "", 50*time.Millisecond, 2},
+		{"connected", "", 80*time.Millisecond, 1},
+	} {
+		if err := server.store.RecordSelectionDetailed(context.Background(), group.ID, proxyID, event.result, event.category, event.duration, event.attempt); err != nil { t.Fatal(err) }
+	}
+	rec := apiRequest(server, token, "GET", "/api/v1/groups/"+group.ID+"/usage?hours=24", "")
+	if rec.Code != http.StatusOK { t.Fatalf("usage status=%d body=%s", rec.Code, rec.Body.String()) }
+	body := rec.Body.String()
+	for _, expected := range []string{
+		`"latency_samples":3`, `"average_latency_ms":83.33333333333333`,
+		`"p50_latency_ms":80`, `"p95_latency_ms":120`,
+		`"retry_attempts":1`, `"attempt_number":2`, `"duration_ms":50`,
+		"upstream_timeout",
+	} {
+		if !strings.Contains(body, expected) { t.Fatalf("usage response missing %q: %s", expected, body) }
+	}
+	for _, secret := range []string{"latency-secret", "latency-user"} {
+		if strings.Contains(body, secret) { t.Fatalf("usage response leaked %q", secret) }
+	}
+}
