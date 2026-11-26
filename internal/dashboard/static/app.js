@@ -13,7 +13,9 @@
   const parseImportInput = input => {
     const trimmed=input.trim();if(!trimmed)return [];
     const first=trimmed.split(/\r?\n/,1)[0];
-    if(!first.includes(","))return input.split(/\r?\n/);
+    const headerFields=first.split(",").map(x=>x.trim().toLowerCase());
+    const looksLikeCSVHeader=headerFields.some(x=>["uri","protocol","host","port"].includes(x));
+    if(!looksLikeCSVHeader)return input.split(/\r?\n/);
     const rows=parseCSV(input);if(rows.length<2)throw new Error("CSV must include a header row and at least one data row.");
     const headers=rows[0].map(x=>x.trim().toLowerCase());
     const uriIndex=headers.indexOf("uri"),protocolIndex=headers.indexOf("protocol"),hostIndex=headers.indexOf("host"),portIndex=headers.indexOf("port"),userIndex=headers.indexOf("username"),passIndex=headers.indexOf("password");
