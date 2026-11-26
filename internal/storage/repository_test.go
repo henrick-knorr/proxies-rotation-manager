@@ -1,0 +1,54 @@
+package storage
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/henrick-knorr/proxies-rotation-manager/internal/security"
+)
+
+func TestGroupCredentialAndProxyPersistence(t *testing.T) {
+	ctx:=context.Background()
+	store,err:=Open(ctx,":memory:")
+	if err!=nil{t.Fatal(err)}
+	defer store.Close()
+
+	key,err:=security.GenerateEncryptionKey()
+	if err!=nil{t.Fatal(err)}
+	box,err:=security.NewSecretBox(key)
+	if err!=nil{t.Fatal(err)}
+	store.SetSecretBox(box)
+
+	group,err:=store.CreateGroup(ctx,"isolated-a","test group")
+	if err!=nil{t.Fatal(err)}
+	if !group.Enabled||group.RotationStrategy!="round_robin"{t.Fatalf("unexpected group defaults: %#v",group)}
+
+	hash,err:=security.HashPassword("gateway-password-123")
+	if err!=nil{t.Fatal(err)}
+	credential,err:=store.CreateCredential(ctx,group.ID,"client-a",hash,"integration test")
+	if err!=nil{t.Fatal(err)}
+	if credential.GroupID!=group.ID||!credential.Enabled||!credential.GroupEnabled{t.Fatalf("unexpected credential: %#v",credential)}
+
+	proxyID,err:=store.CreateProxy(ctx,ProxyRecord{
+		GroupID:group.ID,Protocol:"socks5",Host:"127.0.0.1",Port:1080,
+		Username:"upstream-user",Password:"upstream-secret",Enabled:true,Weight:4,
+	})
+	if err!=nil{t.Fatal(err)}
+	if _,err:=store.DB().ExecContext(ctx,"UPDATE proxy_health SET state='healthy' WHERE proxy_id=?",proxyID);err!=nil{t.Fatal(err)}
+	proxies,err:=store.ListGroupProxies(ctx,group.ID,15*time.Minute)
+	if err!=nil{t.Fatal(err)}
+	if len(proxies)!=1{t.Fatalf("proxy count=%d want=1",len(proxies))}
+	if proxies[0].GroupID!=group.ID||proxies[0].Password!="upstream-secret"||proxies[0].Weight!=4||!proxies[0].Healthy{
+		t.Fatalf("proxy data mismatch: %#v",proxies[0])
+	}
+}
+
+func TestCredentialCannotBeCreatedForMissingGroup(t *testing.T) {
+	store,err:=Open(context.Background(),":memory:")
+	if err!=nil{t.Fatal(err)}
+	defer store.Close()
+	if _,err:=store.CreateCredential(context.Background(),"missing","user","argon-hash","");err==nil{
+		t.Fatal("credential creation for missing group should fail")
+	}
+}
