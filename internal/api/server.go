@@ -37,7 +37,9 @@ func (s *Server) Handler()http.Handler {
 	mux.Handle("POST /api/v1/groups",s.protect(http.HandlerFunc(s.createGroup)))
 	mux.Handle("GET /api/v1/groups/{id}",s.protect(http.HandlerFunc(s.getGroup)))
 	mux.Handle("PATCH /api/v1/groups/{id}",s.protect(http.HandlerFunc(s.updateGroup)))
+	mux.Handle("GET /api/v1/groups/{id}/credentials",s.protect(http.HandlerFunc(s.listCredentials)))
 	mux.Handle("POST /api/v1/groups/{id}/credentials",s.protect(http.HandlerFunc(s.createCredential)))
+	mux.Handle("POST /api/v1/credentials/{id}/rotate-secret",s.protect(http.HandlerFunc(s.rotateCredentialSecret)))
 	mux.Handle("PATCH /api/v1/credentials/{id}",s.protect(http.HandlerFunc(s.updateCredential)))
 	mux.Handle("DELETE /api/v1/credentials/{id}",s.protect(http.HandlerFunc(s.deleteCredential)))
 	mux.Handle("GET /api/v1/groups/{id}/proxies",s.protect(http.HandlerFunc(s.listProxies)))
@@ -122,6 +124,22 @@ func (s *Server) createCredential(w http.ResponseWriter,r *http.Request) {
 		"id":credential.ID,"group_id":credential.GroupID,"username":credential.Username,
 		"label":credential.Label,"password":password,
 	})
+}
+
+func (s *Server) listCredentials(w http.ResponseWriter,r *http.Request) {
+	credentials,err:=s.store.ListGroupCredentials(r.Context(),r.PathValue("id"))
+	if err!=nil{writeError(w,http.StatusInternalServerError,"could not list credentials");return}
+	writeJSON(w,http.StatusOK,credentials)
+}
+
+func (s *Server) rotateCredentialSecret(w http.ResponseWriter,r *http.Request) {
+	raw:=make([]byte,32)
+	if _,err:=rand.Read(raw);err!=nil{writeError(w,http.StatusInternalServerError,"could not generate credential");return}
+	password:=base64.RawURLEncoding.EncodeToString(raw)
+	hash,err:=security.HashPassword(password)
+	if err!=nil{writeError(w,http.StatusInternalServerError,"could not hash credential");return}
+	if err:=s.store.RotateCredentialSecret(r.Context(),r.PathValue("id"),hash);err!=nil{writeError(w,http.StatusNotFound,"credential not found");return}
+	writeJSON(w,http.StatusOK,map[string]string{"password":password})
 }
 
 func (s *Server) updateCredential(w http.ResponseWriter,r *http.Request) {
