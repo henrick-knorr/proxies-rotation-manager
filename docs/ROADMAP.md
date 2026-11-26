@@ -68,7 +68,8 @@ Exit criteria: strategy behavior is deterministic in tests; real connections rot
 - [x] Operator-triggered upstream protocol/CONNECT test with group timeout and secret-safe result.
 - [x] Partial proxy update API for endpoint, encrypted credentials, limits, tags, and operator metadata.
 - [x] Cancellation-safe health probe reservation and regression test.
-- [ ] Active tunnels, failover event history, latency metrics, and per-proxy usage.
+- [x] Per-proxy connection-establishment usage and bounded recent selection-event history API.
+- [ ] Active tunnel inventory, latency metrics, and richer failover attribution.
 - Audit trail, secret redaction, diagnostic bundle, pause/resume, and drain controls.
 
 Exit criteria: all core management operations are available in the UI and reflect persisted/live service state.
