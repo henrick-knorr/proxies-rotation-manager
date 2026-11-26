@@ -72,6 +72,19 @@ curl -sS -X POST "http://127.0.0.1:8080/api/v1/groups/$GROUP_ID/credentials" \
 
 Save the returned password in your secret manager. It cannot be retrieved later.
 
+For a larger pool, preview up to 500 URI lines before adding anything. Preview is read-only and reports invalid and duplicate entries without returning credentials:
+
+```sh
+curl -sS -X POST "http://127.0.0.1:8080/api/v1/groups/$GROUP_ID/proxies/import/preview" \\
+  -H "Authorization: Bearer $ADMIN_API_TOKEN" \\
+  -H "Content-Type: application/json" \\
+  --data-binary @- <<'JSON'
+{"lines":["socks5://user:password@proxy1.example.net:1080","http://user:password@proxy2.example.net:8080"]}
+JSON
+```
+
+This checkpoint provides preview only; it does not yet commit imported rows. Add proxies individually using the endpoint below until bulk commit is implemented.
+
 Add an upstream proxy. The URI is encrypted at rest; normal proxy-list responses never return its password:
 
 ```sh
