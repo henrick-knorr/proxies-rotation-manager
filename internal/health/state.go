@@ -48,10 +48,11 @@ type Monitor struct {
 	mu sync.RWMutex
 	groupConfig map[string]Config
 	records map[string]Snapshot
+	inFlight map[string]bool
 }
 
 func NewMonitor() *Monitor {
-	return &Monitor{groupConfig:make(map[string]Config), records:make(map[string]Snapshot)}
+	return &Monitor{groupConfig:make(map[string]Config), records:make(map[string]Snapshot), inFlight:make(map[string]bool)}
 }
 
 func (m *Monitor) ConfigureGroup(groupID string, config Config) error {
@@ -88,6 +89,7 @@ func (m *Monitor) ReportFailure(groupID, proxyID, category, diagnostic string, n
 		r.State = Degraded
 	}
 	m.records[key] = r
+	delete(m.inFlight, key)
 	return r
 }
 
@@ -121,6 +123,7 @@ func (m *Monitor) ReportSuccess(groupID, proxyID string, now time.Time) Snapshot
 		r.CooldownUntil = time.Time{}
 	}
 	m.records[key] = r
+	delete(m.inFlight, key)
 	return r
 }
 
@@ -131,6 +134,32 @@ func (m *Monitor) ShouldProbe(groupID, proxyID string, now time.Time) bool {
 	if !ok || r.State == Unknown { return true }
 	if r.State == Quarantined || r.State == Unhealthy { return !now.Before(r.CooldownUntil) }
 	return now.Sub(r.LastCheck) >= m.configLocked(groupID).CheckInterval
+}
+
+// BeginProbe reserves one health check and prevents overlapping probes for
+// the same proxy. The caller must finish it with ReportSuccess or ReportFailure.
+func (m *Monitor) BeginProbe(groupID, proxyID string, now time.Time) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := recordKey(groupID, proxyID)
+	if m.inFlight[key] { return false }
+	r, ok := m.records[key]
+	if !ok || r.State == Unknown {
+		m.inFlight[key] = true
+		if !ok { r = Snapshot{GroupID:groupID, ProxyID:proxyID, State:Unknown} }
+		r.LastCheck = now
+		m.records[key] = r
+		return true
+	}
+	if r.State == Quarantined || r.State == Unhealthy {
+		if now.Before(r.CooldownUntil) { return false }
+	} else if now.Sub(r.LastCheck) < m.configLocked(groupID).CheckInterval {
+		return false
+	}
+	m.inFlight[key] = true
+	r.LastCheck = now
+	m.records[key] = r
+	return true
 }
 
 func (m *Monitor) Snapshot(groupID, proxyID string) Snapshot {
