@@ -52,3 +52,22 @@ func TestCredentialCannotBeCreatedForMissingGroup(t *testing.T) {
 		t.Fatal("credential creation for missing group should fail")
 	}
 }
+
+
+func TestValidateSecretsFailsWithWrongEncryptionKey(t *testing.T) {
+	ctx:=context.Background()
+	store,err:=Open(ctx,":memory:")
+	if err!=nil{t.Fatal(err)}
+	defer store.Close()
+	key1,_:=security.GenerateEncryptionKey()
+	box1,_:=security.NewSecretBox(key1)
+	store.SetSecretBox(box1)
+	group,err:=store.CreateGroup(ctx,"secret-group","")
+	if err!=nil{t.Fatal(err)}
+	_,err=store.CreateProxy(ctx,ProxyRecord{GroupID:group.ID,Protocol:"http",Host:"proxy.example.net",Port:8080,Username:"u",Password:"p",Enabled:true,Weight:1})
+	if err!=nil{t.Fatal(err)}
+	key2,_:=security.GenerateEncryptionKey()
+	box2,_:=security.NewSecretBox(key2)
+	store.SetSecretBox(box2)
+	if err:=store.ValidateSecrets(ctx);err==nil{t.Fatal("wrong encryption key accepted")}
+}
