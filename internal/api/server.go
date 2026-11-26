@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -137,7 +136,7 @@ func (s *Server) createProxy(w http.ResponseWriter,r *http.Request) {
 	record,err:=storage.ParseProxyRecord(request.URI,r.PathValue("id"))
 	if err!=nil{writeError(w,http.StatusBadRequest,"unsupported or invalid proxy URI");return}
 	if request.Enabled!=nil{record.Enabled=*request.Enabled}
-	if request.Weight>0{record.Weight=request.Weight}
+	if request.Weight!=nil{record.Weight=*request.Weight}
 	if len(request.Tags)>0{
 		encoded,_:=json.Marshal(request.Tags)
 		record.TagsJSON=string(encoded)
@@ -207,4 +206,3 @@ func writeError(w http.ResponseWriter,status int,message string) {
 	writeJSON(w,status,map[string]string{"error":message})
 }
 
-var _ = strconv.Itoa
