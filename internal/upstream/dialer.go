@@ -51,6 +51,14 @@ func (d *Dialer) DialContext(ctx context.Context, groupID, network, address stri
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
 		return nil, fmt.Errorf("unsupported network %q", network)
 	}
+	targetHost, targetPort, err := net.SplitHostPort(address)
+	if err != nil || targetHost == "" || strings.ContainsAny(targetHost, "\\r\\n\\t ") {
+		return nil, errors.New("invalid target host or address")
+	}
+	portNumber, portErr := strconv.Atoi(targetPort)
+	if portErr != nil || portNumber < 1 || portNumber > 65535 {
+		return nil, errors.New("invalid target port")
+	}
 	p, err := d.Selector.Select(ctx, groupID)
 	if err != nil { return nil, err }
 	if p.ID == "" || p.Host == "" || p.Port == 0 { return nil, errors.New("selected upstream has incomplete address") }
@@ -110,6 +118,8 @@ func (d *Dialer) dialSOCKS5(ctx context.Context, p Proxy, target string) (net.Co
 		if authReply[0] != 1 || authReply[1] != 0 { return nil, ErrProxyAuth }
 	} else if methodReply[1] != 0 {
 		return nil, fmt.Errorf("unsupported SOCKS5 auth method %d", methodReply[1])
+	} else if p.Username != "" || p.Password != "" {
+		return nil, errors.New("SOCKS5 upstream ignored configured credentials")
 	}
 
 	host, portText, err := net.SplitHostPort(target)
