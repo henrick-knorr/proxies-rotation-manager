@@ -3,7 +3,9 @@ package upstream
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -57,7 +59,7 @@ type AttemptObserver interface {
 // AttemptMetricsObserver receives one event for every selected upstream attempt.
 // Duration covers TCP connection plus proxy negotiation/CONNECT establishment.
 type AttemptMetricsObserver interface {
-	UpstreamAttemptCompleted(ctx context.Context, groupID, proxyID string, attempt int, result, failureCategory string, duration time.Duration)
+	UpstreamAttemptCompleted(ctx context.Context, groupID, proxyID, chainID string, attempt int, result, failureCategory string, duration time.Duration)
 }
 
 type ConnectionTracker interface {
@@ -131,6 +133,9 @@ func (d *Dialer) DialContext(ctx context.Context, groupID, network, address stri
 		if configured:=d.ConnectTimeoutForGroup(ctx,groupID);configured>0 { attemptDialer.ConnectTimeout=configured }
 	}
 	excluded := make([]string, 0, attempts)
+	var chainBytes [16]byte
+	chainID := ""
+	if _, err := rand.Read(chainBytes[:]); err == nil { chainID = hex.EncodeToString(chainBytes[:]) }
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt++ {
 		if err := ctx.Err(); err != nil { return nil, err }
@@ -156,7 +161,7 @@ func (d *Dialer) DialContext(ctx context.Context, groupID, network, address stri
 				result = "failed"
 				category = classifyAttemptFailure(dialErr)
 			}
-			metrics.UpstreamAttemptCompleted(ctx, groupID, p.ID, attempt+1, result, category, attemptDuration)
+			metrics.UpstreamAttemptCompleted(ctx, groupID, p.ID, chainID, attempt+1, result, category, attemptDuration)
 		}
 		if dialErr == nil {
 			if d.Observer != nil {
