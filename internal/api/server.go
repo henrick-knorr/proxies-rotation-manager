@@ -131,7 +131,7 @@ func (s *Server) listProxies(w http.ResponseWriter,r *http.Request) {
 }
 
 func (s *Server) createProxy(w http.ResponseWriter,r *http.Request) {
-	var request struct{URI string `json:"uri"`;Enabled *bool `json:"enabled"`;Weight int `json:"weight"`;Tags []string `json:"tags"`}
+	var request struct{URI string `json:"uri"`;Enabled *bool `json:"enabled"`;Weight *int `json:"weight"`;Tags []string `json:"tags"`}
 	if !decodeJSON(w,r,&request){return}
 	record,err:=storage.ParseProxyRecord(request.URI,r.PathValue("id"))
 	if err!=nil{writeError(w,http.StatusBadRequest,"unsupported or invalid proxy URI");return}
