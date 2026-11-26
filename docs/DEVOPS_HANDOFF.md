@@ -104,7 +104,7 @@ Also test bad inbound credentials, disabled credentials, disabled groups, empty 
 
 ## Known gaps before production release
 
-- Embedded dashboard is an initial operational slice, not full Phase 4: diagnostic bundle and active-tunnel inventory/latency charts are still outstanding.
+- Embedded dashboard covers group and credential lifecycle, policy editing, proxy CRUD/import/test, health/usage, audit, gateway controls, and secret-redacted diagnostic download. Active-tunnel inventory/latency charts and richer failover attribution remain outstanding.
 - CSV parsing, row selection, and update-existing import reconciliation are not implemented.
 - No complete active-tunnel/failover event/latency/per-proxy usage dashboard.
 - No subscription source manager or OmniRoute guided setup; these remain optional extensions.
