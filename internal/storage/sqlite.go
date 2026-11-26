@@ -146,6 +146,7 @@ CREATE TABLE upstream_proxies (
 	auth_password_ciphertext BLOB,
 	enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
 	weight INTEGER NOT NULL DEFAULT 1 CHECK(weight BETWEEN 0 AND 1000000),
+	max_connections INTEGER NOT NULL DEFAULT 0 CHECK(max_connections >= 0),
 	tags_json TEXT NOT NULL DEFAULT '[]',
 	provider TEXT NOT NULL DEFAULT '',
 	region TEXT NOT NULL DEFAULT '',
