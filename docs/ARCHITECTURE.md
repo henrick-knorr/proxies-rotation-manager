@@ -135,7 +135,15 @@ Metrics must not include passwords or sensitive proxy URLs. Raw connection-event
 
 The logical entities, invariants, import workflow, and initial REST API are defined in [Data Model and Management API](DATA_MODEL_AND_API.md). The API is versioned under /api/v1. All group and proxy management operations must preserve strict group isolation.
 
-## 10. Acceptance principles
+## 10. Optional extensions
+
+Subscription management and application integrations are extensions, not core dependencies. Subscription sources are securely fetched, parsed, previewed, and reconciled into the same group-scoped proxy registry used by manual entries. Imported nodes use the same adapters, health monitor, and rotation engine; there is no separate subscription proxy pool. Every source must be explicitly assigned to one group. Failed refreshes preserve the last known-good pool, and SSRF protections, response limits, secret redaction, and safe reconciliation are mandatory.
+
+Optional group-scoped export feeds may be provided for compatible clients, but exporting individual upstream nodes bypasses the stable gateway's rotation and credential-based routing. The recommended OmniRoute integration is to register one stable SOCKS5 gateway endpoint with a dedicated inbound credential mapped to the desired group. OmniRoute does not need to know the upstream pool. Version-specific rotating-egress support and persistent SOCKS connection reuse must be tested and documented. See [Subscription and OmniRoute Integration Extensions](SUBSCRIPTIONS_AND_OMNIROUTE.md).
+
+The core gateway must remain useful without subscription sources or OmniRoute. These extensions are scheduled after the core gateway, registry, rotation, and dashboard foundations.
+
+## 11. Acceptance principles
 
 A feature is complete only when implemented and verified against real behavior. UI-only controls, simulated health states, placeholder adapters, and mocked proxy success do not count as implementation.
 
