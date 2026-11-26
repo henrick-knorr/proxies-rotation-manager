@@ -70,6 +70,7 @@ type Server struct {
 	handshakeSlots chan struct{}
 	activeMu sync.Mutex
 	active map[net.Conn]struct{}
+	paused bool
 	HandshakeTimeout time.Duration
 	// RelayTimeout is an idle timeout refreshed by successful reads and writes.
 	// Zero disables the relay idle timeout.
@@ -130,10 +131,50 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 func (s *Server) track(ctx context.Context,conn net.Conn)bool {
 	s.activeMu.Lock()
 	defer s.activeMu.Unlock()
-	if ctx.Err()!=nil{return false}
+	if ctx.Err()!=nil || s.paused{return false}
 	if s.active==nil{s.active=make(map[net.Conn]struct{})}
 	s.active[conn]=struct{}{}
 	return true
+}
+
+
+type GatewayStatus struct {
+	Paused bool `json:"paused"`
+	ActiveConnections int `json:"active_connections"`
+}
+func (s *Server) Status() GatewayStatus {
+	s.activeMu.Lock()
+	defer s.activeMu.Unlock()
+	return GatewayStatus{Paused:s.paused,ActiveConnections:len(s.active)}
+}
+func (s *Server) Pause() GatewayStatus {
+	s.activeMu.Lock()
+	s.paused=true
+	status:=GatewayStatus{Paused:true,ActiveConnections:len(s.active)}
+	s.activeMu.Unlock()
+	return status
+}
+func (s *Server) Resume() GatewayStatus {
+	s.activeMu.Lock()
+	s.paused=false
+	status:=GatewayStatus{Paused:false,ActiveConnections:len(s.active)}
+	s.activeMu.Unlock()
+	return status
+}
+func (s *Server) Drain(ctx context.Context) (GatewayStatus,error) {
+	s.Pause()
+	ticker:=time.NewTicker(50*time.Millisecond)
+	defer ticker.Stop()
+	for {
+		status:=s.Status()
+		if status.ActiveConnections==0{return status,nil}
+		select {
+		case <-ctx.Done():
+			s.closeActive()
+			return s.Status(),ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }
 
 func (s *Server) untrack(conn net.Conn) {
