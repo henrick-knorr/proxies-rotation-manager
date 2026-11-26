@@ -5,11 +5,12 @@ COPY go.mod ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/proxy-rotation-manager ./cmd/proxy-rotation-manager
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/proxy-rotation-manager ./cmd/proxy-rotation-manager && mkdir -p /out/data && chown 65532:65532 /out/data
 
 FROM gcr.io/distroless/static-debian12:nonroot
 WORKDIR /app
-COPY --from=build /out/proxy-rotation-manager /app/proxy-rotation-manager
+COPY --from=build --chown=65532:65532 /out/proxy-rotation-manager /app/proxy-rotation-manager
+COPY --from=build --chown=65532:65532 /out/data /data
 
 USER 65532:65532
 EXPOSE 1080/tcp 8080/tcp
