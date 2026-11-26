@@ -6,63 +6,69 @@ Planning baseline: 2026-11-26
 
 - [x] Confirm repository and default branch.
 - [x] Define stable single-endpoint product objective.
-- [x] Define credential-based group routing.
+- [x] Define credential-based group routing and strict pool isolation.
 - [x] Define rotation and SOCKS5 connection semantics.
-- [x] Define security boundaries and acceptance principles.
-- [ ] Confirm implementation stack and final scope with product owner.
+- [x] Define per-group strategies, health policy, failover, and connection limits.
+- [x] Define data entities, management API, import workflow, and persistence direction.
+- [x] Define security, deployment, observability, and backup requirements.
+- [x] Record proposed implementation stack and first-release scope.
+- [ ] Product owner confirms or changes proposed stack/scope.
 
-Exit criteria: architecture and scope are agreed before runtime implementation begins.
+Exit criteria: specification and scope are agreed before runtime implementation begins.
 
 ## Phase 1 — Real gateway foundation
 
-- Implement the SOCKS5 listener with mandatory inbound username/password authentication.
-- Implement group lookup from inbound credentials.
-- Implement real upstream SOCKS5 and HTTP CONNECT adapters.
-- Implement bidirectional tunnel relay, timeouts, limits, and graceful shutdown.
+- Implement Go service skeleton and configuration/bootstrap handling.
+- Implement SOCKS5 listener with mandatory inbound username/password authentication.
+- Resolve inbound credentials to one group; reject unknown/disabled credentials and groups.
+- Implement real upstream SOCKS5 and HTTP CONNECT adapters, with protocol-level tests.
+- Implement bidirectional TCP relay, half-close behavior, timeouts, connection limits, and graceful shutdown.
 - Add integration tests using controlled local upstream proxy fixtures.
-- Add a minimal Docker image and Compose deployment.
+- Add multi-stage Docker build, non-root runtime, Compose deployment, persistent data volume, and health check.
 
-Exit criteria: a client can connect to the stable endpoint and reach a target through a real configured upstream. No fake success paths.
+Exit criteria: a client reaches a real target through a configured upstream using the stable endpoint; no fake success paths.
 
-## Phase 2 — Proxy registry and groups
+## Phase 2 — Proxy registry, groups, and persistence
 
-- Group CRUD and inbound credential management.
-- Upstream proxy CRUD and bulk import.
-- Support URI and documented colon-delimited formats.
-- Import preview, row-level validation, duplicate detection, and safe error reporting.
-- Group-specific proxy pools and rotation settings.
-- Persistent SQLite storage and migrations.
+- Implement SQLite schema and versioned migrations.
+- Group CRUD and multiple inbound credentials per group.
+- Upstream proxy CRUD, enable/disable, tags, and group assignment.
+- Bulk import preview/commit, row-level validation, duplicate detection, and supported parsers.
+- Encrypt upstream secrets and hash inbound secrets.
+- Persist groups, credentials, upstreams, and group policies.
+- Add backup/restore documentation and persistence tests.
 
-Exit criteria: two different inbound credential pairs reliably select two isolated pools after restart.
+Exit criteria: two credential pairs select two isolated pools reliably after restart; secrets are not exposed in normal API responses or logs.
 
-## Phase 3 — Rotation and failover
+## Phase 3 — Rotation, health, and failover
 
-- Round-robin, random, least-used, and weighted strategies.
-- Select per new SOCKS5 CONNECT session.
-- Bounded connect retries and automatic failover.
-- Health state machine, quarantine, cooldown, and recovery probes.
-- Concurrency-safe selection and accurate counters.
+- Implement round robin, random, weighted, least-connections, least-used, and sticky strategies.
+- Implement independent per-group policies and validated runtime updates.
+- Select per new SOCKS5 CONNECT session; existing tunnels remain pinned.
+- Implement bounded connection-establishment retries and failure classification.
+- Implement health state machine, quarantine, cooldown, jittered recovery probes, and manual tests.
+- Implement global/group/upstream connection caps and concurrency-safe counters.
 
-Exit criteria: real connections rotate and a failing upstream is bypassed without requiring client configuration changes.
+Exit criteria: strategy behavior is deterministic in tests; real connections rotate; failed upstreams are bypassed and later re-tested without client reconfiguration.
 
 ## Phase 4 — Dashboard and operations
 
-- Dashboard login and protected API.
-- Group and credential screens.
-- Bulk proxy import interface.
-- Proxy health, active tunnels, latency, and per-group usage.
-- Rotation settings and operational controls.
-- Secret redaction and audit events.
+- Implement dashboard login/bootstrap and protected API.
+- Group and credential management, including one-time secret display and revocation.
+- Proxy management and import preview/commit UI.
+- Per-group rotation and health settings with validation and effective-value display.
+- Health monitor, active tunnels, failover events, latency, and per-group/per-proxy usage.
+- Audit trail, secret redaction, diagnostic bundle, pause/resume, and drain controls.
 
-Exit criteria: all core management operations can be performed from the dashboard and reflect persisted/live gateway state.
+Exit criteria: all core management operations are available in the UI and reflect persisted/live service state.
 
 ## Phase 5 — Hardening and release
 
 - End-to-end tests for multiple groups and upstream protocols.
-- Load/concurrency and resource-limit tests.
-- Persistence/restart tests.
-- Docker health check, signal handling, and clean shutdown.
-- Documentation for deployment, credential formats, rotation semantics, troubleshooting, and backup.
+- Load/concurrency, resource-limit, and soak tests.
+- Persistence, backup/restore, key-rotation, and restart tests.
+- Docker signal handling, health check, non-root runtime, and clean shutdown.
+- Documentation for deployment, credential formats, strategy semantics, security, troubleshooting, backup, and recovery.
 - Manual release checklist; no GitHub Actions or CI workflows.
 
 Exit criteria: reproducible Docker deployment with all core acceptance tests passing.
@@ -73,4 +79,6 @@ Exit criteria: reproducible Docker deployment with all core acceptance tests pas
 - Rotating inside an already-established TCP tunnel.
 - Browser extensions or per-application integrations.
 - Distributed multi-node control plane.
-- Claims of protocol support without passing integration tests.
+- Billing or public multi-tenant SaaS.
+- SOCKS4 and UDP ASSOCIATE until core TCP behavior is stable.
+- Advanced adaptive strategies until baseline metrics are trustworthy.
