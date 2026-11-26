@@ -66,7 +66,7 @@ All management requests require `Authorization: Bearer $ADMIN_API_TOKEN`.
 5. Exercise `PATCH /api/v1/proxies/{proxyID}` for enable/disable, weight, connection cap, tags, metadata, and URI/credential replacement. Confirm omitted fields remain unchanged and responses do not expose secrets.
 6. Check `GET /api/v1/groups/{id}/stats` and `GET /api/v1/groups/{id}/health`.
 7. Preview a batch with `POST /api/v1/groups/{id}/proxies/import/preview`. Confirm invalid rows and duplicates are reported without returning usernames or proxy passwords.
-8. Copy the returned `preview_token`; commit it using `POST /api/v1/groups/{id}/proxies/import` with body `{"preview_token":"..."}`. Confirm the token cannot be reused and a token from another group is rejected.
+8. Repeat the preview with `update_existing:true` for an endpoint already in the group. Confirm the row is labeled update with the existing proxy ID, credentials are not returned, and the default mode still skips duplicates. Commit the token and verify only endpoint identity/credentials change while enabled state, weight, connection cap, tags, and provider metadata remain intact. Also verify stale-preview identity changes reject the complete transaction.\n9. Copy the returned `preview_token`; commit it using `POST /api/v1/groups/{id}/proxies/import` with body `{"preview_token":"..."}`. Confirm the token cannot be reused and a token from another group is rejected.
 9. Update a group policy with `PUT /api/v1/groups/{id}/policy`; read it back and confirm the runtime hook applies it.
 10. Read per-proxy usage with `GET /api/v1/groups/{id}/usage?hours=24`; confirm attempt/success/failure counts and recent events match the smoke-test sequence.
 11. Read `GET /api/v1/gateway/tunnels` while a SOCKS5 CONNECT tunnel is open. Confirm group ID, client address, destination, upstream proxy TCP address, connected timestamp, elapsed duration, and establishment latency are present; confirm the list empties after client disconnect or forced drain. This endpoint exposes connection metadata and must remain restricted to trusted administrators.
@@ -100,7 +100,7 @@ Also test bad inbound credentials, disabled credentials, disabled groups, empty 
 - Proxy PATCH: endpoint credentials are encrypted on replacement, omitted fields are preserved, and the group association cannot be changed through the update request.
 
 - Atomic proxy batch persistence: any duplicate or invalid record aborts the transaction.
-- Preview-token binding: only the reviewed server-side batch can be committed; tokens are one-time and group-bound.
+- Preview-token binding: only the reviewed server-side create/update plan can be committed; tokens are one-time and group-bound. Update plans also bind the existing proxy identity observed at preview.
 - Active tunnel inventory: records appear only after successful upstream CONNECT establishment, include client/destination/upstream metadata, elapsed duration, and establishment latency, and disappear after disconnect or forced gateway close.
 - Authenticated `GET /api/v1/gateway/tunnels` returns a point-in-time snapshot; the dashboard refreshes it every 15 seconds. The snapshot excludes inbound usernames and all proxy credentials.
 - Health probe cancellation: cancelling during queue wait or jitter must release the in-flight reservation and restore the previous probe schedule.
@@ -110,7 +110,7 @@ Also test bad inbound credentials, disabled credentials, disabled groups, empty 
 ## Known gaps before production release
 
 - Embedded dashboard covers group and credential lifecycle, policy editing, proxy CRUD/import/test, health/usage, audit, gateway controls, secret-redacted diagnostics, and live active-tunnel inventory with establishment latency. Historical latency distributions and richer failover attribution remain outstanding.
-- Update-existing import reconciliation is not implemented. The dashboard parses URI-column or protocol/host/port CSV and supports selecting valid, non-duplicate rows before atomic commit.
+- Import reconciliation is opt-in. Preview identifies matching protocol/host/port endpoints and commit atomically replaces upstream username/password while preserving operational settings. The preview token binds the group and reviewed update identity; stale identity changes reject the complete batch. Default import mode remains non-destructive and skips duplicates.
 - No subscription source manager or OmniRoute guided setup; these remain optional extensions.
 - Global pause/resume/status and bounded drain controls are implemented. Drain is global to the single gateway process; successful drain leaves admission paused, while timeout closes remaining sockets. Per-group pause is not implemented.
 - A committed `go.sum` is not present at this checkpoint; generate and review it with `go mod tidy`.
