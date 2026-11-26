@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/henrick-knorr/proxies-rotation-manager/internal/security"
@@ -26,6 +27,23 @@ type CredentialRepository interface {
 
 type Authenticator struct {
 	Repository CredentialRepository
+	MaxConcurrentVerifications int
+	initOnce sync.Once
+	verifySlots chan struct{}
+}
+
+func (a *Authenticator) acquireVerificationSlot(ctx context.Context)error {
+	a.initOnce.Do(func(){
+		limit:=a.MaxConcurrentVerifications
+		if limit<=0{limit=4}
+		a.verifySlots=make(chan struct{},limit)
+	})
+	select{
+	case a.verifySlots<-struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 var ErrInvalidCredential = errors.New("invalid or disabled gateway credential")
@@ -39,7 +57,10 @@ func (a *Authenticator) Authenticate(ctx context.Context,username,password strin
 	}
 	if !credential.Enabled||!credential.GroupEnabled||credential.GroupID==""{return "",ErrInvalidCredential}
 	if credential.ExpiresAt!=nil&&!time.Now().Before(*credential.ExpiresAt){return "",ErrInvalidCredential}
-	if !security.VerifyPassword(credential.PasswordHash,password){return "",ErrInvalidCredential}
+	if err:=a.acquireVerificationSlot(ctx);err!=nil{return "",err}
+	valid:=security.VerifyPassword(credential.PasswordHash,password)
+	<-a.verifySlots
+	if !valid{return "",ErrInvalidCredential}
 	_ = a.Repository.MarkCredentialUsed(ctx,credential.ID)
 	return credential.GroupID,nil
 }
