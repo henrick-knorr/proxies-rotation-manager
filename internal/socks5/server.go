@@ -9,6 +9,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -58,6 +59,8 @@ type Server struct {
 	Authenticator Authenticator
 	Dialer        Dialer
 	Limiter       ConnectionLimiter
+	activeMu sync.Mutex
+	active map[net.Conn]struct{}
 	HandshakeTimeout time.Duration
 	// RelayTimeout is an idle timeout refreshed by successful reads and writes.
 	// Zero disables the relay idle timeout.
@@ -73,6 +76,7 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 		select {
 		case <-ctx.Done():
 			_ = listener.Close()
+			s.closeActive()
 		case <-done:
 		}
 	}()
@@ -89,11 +93,38 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 			}
 			return err
 		}
+		if !s.track(ctx,conn) {
+			_ = conn.Close()
+			continue
+		}
 		go func() {
 			defer conn.Close()
+			defer s.untrack(conn)
 			_ = s.handle(ctx, conn)
 		}()
 	}
+}
+
+
+func (s *Server) track(ctx context.Context,conn net.Conn)bool {
+	s.activeMu.Lock()
+	defer s.activeMu.Unlock()
+	if ctx.Err()!=nil{return false}
+	if s.active==nil{s.active=make(map[net.Conn]struct{})}
+	s.active[conn]=struct{}{}
+	return true
+}
+
+func (s *Server) untrack(conn net.Conn) {
+	s.activeMu.Lock()
+	delete(s.active,conn)
+	s.activeMu.Unlock()
+}
+
+func (s *Server) closeActive() {
+	s.activeMu.Lock()
+	defer s.activeMu.Unlock()
+	for conn:=range s.active{_ = conn.Close();delete(s.active,conn)}
 }
 
 func (s *Server) handle(parent context.Context, client net.Conn) error {
